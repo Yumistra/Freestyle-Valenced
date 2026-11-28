@@ -327,6 +327,10 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
     var effectKey: Optics? = null
     var lastCapture = 0L
     var lastRecheck = 0L
+    private var pending = false
+    private val pendingPos = HashMap<GlassDrawable, FloatArray>()
+    private val rl = IntArray(2)
+    private val vl = IntArray(2)
     private var renderer: android.graphics.HardwareRenderer? = null
     private var reader: android.media.ImageReader? = null
     private var held: android.media.Image? = null
@@ -361,6 +365,9 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
                 shot = bmp
                 shotShader = android.graphics.BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                 shots++
+                for ((d, pos) in pendingPos) d.shotPos = pos
+                pendingPos.clear()
+                pending = false
                 selfFrame = true
                 val rt = this.root.get()
                 synchronized(glassViews) { for (v in glassViews) if (v.rootView === rt) v.foreground?.invalidateSelf() }
@@ -430,6 +437,8 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
 
             // 시트가 없으면 화면이 바뀌는 동안에도 초당 20번까지만 (배터리)
             if (sheet == null && now - lastCapture < 50) return true
+            // 찍은 그림이 아직 안 왔으면 기다린다: 한 번 찍을 때마다 그림 한 장이 와야 그 순간 유리 자리를 맞출 수 있다
+            if (pending && now - lastCapture < 250) return true
             lastCapture = now
             val sw = Math.max(1, (r.width / scale).toInt())
             val sh = Math.max(1, (r.height / scale).toInt())
@@ -466,6 +475,16 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
                 for (l in layers) l.setAlpha(1f)
             }
             shotSheet = sheet != null
+            // 찍은 순간 각 유리의 자리. 그림이 늦게 오는 동안 목록이 움직여도 유리는 자기 뒤였던 곳을 비춘다
+            // (안 그러면 끄는 동안 옆 줄의 글자가 유리 뒤로 미끄러져 들어와 번쩍인다)
+            pendingPos.clear()
+            r.getLocationInWindow(rl)
+            for (v in live) {
+                val d = v.foreground as? GlassDrawable ?: continue
+                v.getLocationInWindow(vl)
+                pendingPos[d] = floatArrayOf((vl[0] - rl[0]).toFloat(), (vl[1] - rl[1]).toFloat())
+            }
+            pending = true
             frames++
             if (sheet != null) seeThrough(paneOf(sheet), sheet)
         } catch (t: Throwable) {
@@ -486,6 +505,8 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
     @Volatile var off = false
     /** 마지막으로 투명하게 만든 버튼 배경 */
     var fadedBg: Drawable? = null
+    /** 지금 쓰는 뒤 화면 그림을 찍었을 때 이 유리가 있던 자리 (창 기준) */
+    @Volatile var shotPos: FloatArray? = null
     /**
      * 유리 한 장을 따로 된 그림 칸(RenderNode)에 그린다. 뒤 화면을 찍을 때 이 칸만 잠깐 투명하게 해서
      * 찍은 그림에 유리가 다시 들어가지 않게 한다 (들어가면 프레임마다 밝기, 채도가 쌓여 색이 터진다)
@@ -584,7 +605,10 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
             sh.setInputShader("bg", bgShader)
             sh.setFloatUniform("size", bw, bh)
             sh.setFloatUniform("radius", rr[0])
-            sh.setFloatUniform("origin", (loc[0] - rootLoc[0]) + rect.left, (loc[1] - rootLoc[1]) + rect.top)
+            val sp = shotPos
+            val ox = sp?.get(0) ?: (loc[0] - rootLoc[0]).toFloat()
+            val oy = sp?.get(1) ?: (loc[1] - rootLoc[1]).toFloat()
+            sh.setFloatUniform("origin", ox + rect.left, oy + rect.top)
             sh.setFloatUniform("inv", 1f / ctl.scale)
             sh.setFloatUniform("dens", v.resources.displayMetrics.density)
             sh.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
@@ -738,7 +762,10 @@ private fun sampleBg(t: View): Pair<Int, Float>? {
         if (d == 0) return null // 각진 칸 (타일, 목록) 은 버튼이 아니다
         // 네 모서리가 다 둥글어야 버튼 (목록 묶음의 첫 줄, 끝 줄은 한쪽만 둥글다)
         if (Color.alpha(bmp.getPixel(w - 1, h - 1)) >= Color.alpha(mid) / 2 || Color.alpha(bmp.getPixel(w - 1, 0)) >= Color.alpha(mid) / 2 || Color.alpha(bmp.getPixel(0, h - 1)) >= Color.alpha(mid) / 2) return null
-        return mid to (d * s / (1f - 0.7071f))
+        val est = d * s / (1f - 0.7071f)
+        // 거의 알약 모양이면 정확히 알약으로 (작은 칸은 재는 값이 조금 모자라서 모서리가 각져 뚱뚱해 보인다)
+        val half = Math.min(t.width, t.height) / 2f
+        return mid to (if (est >= half * 0.6f) half else est)
     } finally {
         bmp.recycle()
     }
