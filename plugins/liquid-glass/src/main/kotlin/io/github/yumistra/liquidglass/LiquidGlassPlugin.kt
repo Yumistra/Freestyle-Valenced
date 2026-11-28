@@ -72,6 +72,7 @@ uniform float4 optics;
 uniform float2 surface;
 uniform float4 tint;
 uniform float3 touch;
+uniform float4 lim;
 
 float sdRR(float2 p, float2 h, float r) {
     float2 q = abs(p) - h + r;
@@ -79,11 +80,11 @@ float sdRR(float2 p, float2 h, float r) {
 }
 
 half4 samp(float2 screen, float frost) {
-    float2 uv = screen * inv;
+    float2 uv = clamp(screen * inv, lim.xy, lim.zw);
     half4 c = bg.eval(uv);
     if (frost < 0.01) return c;
     float t = mix(0.0, 2.4, frost);
-    half4 taps = bg.eval(uv + float2(t, 0.0)) + bg.eval(uv - float2(t, 0.0)) + bg.eval(uv + float2(0.0, t)) + bg.eval(uv - float2(0.0, t));
+    half4 taps = bg.eval(clamp(uv + float2(t, 0.0), lim.xy, lim.zw)) + bg.eval(clamp(uv - float2(t, 0.0), lim.xy, lim.zw)) + bg.eval(clamp(uv + float2(0.0, t), lim.xy, lim.zw)) + bg.eval(clamp(uv - float2(0.0, t), lim.xy, lim.zw));
     return mix(c, (c * 2.0 + taps) / 6.0, half(frost));
 }
 
@@ -404,6 +405,7 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
         }
         val live = synchronized(glassViews) { glassViews.filter { it.isAttachedToWindow && it.rootView === r && it.isShown && it.width > 0 } }
         val now0 = System.currentTimeMillis()
+        val rtMode = realtime
         // 버튼 색이 바뀌었는지 (고른 채널이 바뀌면 그 줄에 색이 옮겨 간다) 0.6초마다 화면에 보이는 버튼만 다시 본다
         if (now0 - lastRecheck > 600) {
             lastRecheck = now0
@@ -425,7 +427,8 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
                     if (smp != null) {
                         d.tint = smp.first
                         d.off = false
-                    } else d.off = true
+                        d.invalidateSelf()
+                    } else { d.off = true; d.clearBackdrop() }
                 } catch (_: Throwable) {}
                 fade(bg, 0f)
             }
@@ -433,6 +436,11 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
         try {
             val sheet = synchronized(glassViews) { live.lastOrNull { it in sheetGlass } }
             for (v in live) if (v !== sheet) seeThrough(paneOf(v), v)
+            if (rtMode) {
+                // 실시간이면 찍을 필요가 없다
+                if (sheet != null) seeThrough(paneOf(sheet), sheet)
+                return true
+            }
             val now = System.currentTimeMillis()
 
             // 시트가 없으면 화면이 바뀌는 동안에도 초당 20번까지만 (배터리)
@@ -497,12 +505,90 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
 
 @Volatile private var shots = 0L
 
+/** 안드로이드의 숨은 View.setBackdropRenderEffect (뒤 화면에 효과). 있으면 실시간 유리 */
+private var backdropMethod: java.lang.reflect.Method? = null
+@Volatile private var realtime = false
+@Volatile private var backdropNote = ""
+
+private fun findBackdrop() {
+    if (Build.VERSION.SDK_INT < 33) { backdropNote = "needs Android 13+"; return }
+    try {
+        backdropMethod = View::class.java.getDeclaredMethod("setBackdropRenderEffect", RenderEffect::class.java).apply { isAccessible = true }
+    } catch (t: Throwable) {
+        // 숨은 기능 막힘 풀기 (안드로이드 9+ 숨은 API 제한)
+        try {
+            val forName = Class::class.java.getDeclaredMethod("forName", String::class.java)
+            val getM = Class::class.java.getDeclaredMethod("getDeclaredMethod", String::class.java, arrayOf<Class<*>>()::class.java)
+            val vm = forName.invoke(null, "dalvik.system.VMRuntime") as Class<*>
+            val getRuntime = getM.invoke(vm, "getRuntime", null) as java.lang.reflect.Method
+            val setEx = getM.invoke(vm, "setHiddenApiExemptions", arrayOf<Class<*>>(Array<String>::class.java)) as java.lang.reflect.Method
+            setEx.invoke(getRuntime.invoke(null), arrayOf("L") as Any)
+            backdropMethod = View::class.java.getDeclaredMethod("setBackdropRenderEffect", RenderEffect::class.java).apply { isAccessible = true }
+        } catch (t2: Throwable) {
+            backdropNote = "hidden API blocked: ${t.javaClass.simpleName}"
+        }
+    }
+    realtime = backdropMethod != null
+    if (realtime) backdropNote = "realtime"
+}
+
+private fun setBackdrop(v: View, e: RenderEffect?) {
+    try {
+        backdropMethod?.invoke(v, e)
+    } catch (t: Throwable) {
+        lastError = "backdrop: $t"
+        realtime = false
+    }
+}
+
 private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile var tint: Int? = null, target: View? = null) : Drawable() {
     /** 버튼: 색이 칠해져 있던 안쪽 칸. 매번 그 칸의 지금 자리와 크기에 맞춰 그린다 (모양이 바뀌면 따라간다) */
     private var targetRef = target?.let { WeakReference(it) }
     val target: View? get() = targetRef?.get()
     /** 버튼 색이 빠졌을 때 (고른 채널에서 다른 채널로 바뀌었을 때 등) 유리도 끈다 */
     @Volatile var off = false
+    /** 지금 뒤 화면 효과를 단 칸, 그 효과를 만든 값 (같으면 다시 만들지 않는다) */
+    private var fxView: WeakReference<View>? = null
+    private var fxKey: String? = null
+    private val fxShader: android.graphics.RuntimeShader? = if (realtime) try { android.graphics.RuntimeShader(GLASS_SHADER) } catch (t: Throwable) { lastError = "shader: $t"; null } else null
+
+    fun clearBackdrop() {
+        fxView?.get()?.let { setBackdrop(it, null) }
+        fxView = null
+        fxKey = null
+    }
+
+    fun pushBackdrop(t: View, w: Float, h: Float, r: Float, tint: Int?, x: Float, y: Float) {
+        val sh = fxShader ?: return
+        val o = optics
+        val key = "${w.toInt()},${h.toInt()},${r.toInt()},$tint,${(press * 40).toInt()},${(x / 4).toInt()},${(y / 4).toInt()},${System.identityHashCode(o)}"
+        val prev = fxView?.get()
+        if (prev === t && key == fxKey) return
+        if (prev != null && prev !== t) setBackdrop(prev, null)
+        fxView = WeakReference(t)
+        fxKey = key
+        val dens = t.resources.displayMetrics.density
+        sh.setFloatUniform("size", w, h)
+        sh.setFloatUniform("radius", r)
+        sh.setFloatUniform("origin", 0f, 0f)
+        sh.setFloatUniform("inv", 1f)
+        sh.setFloatUniform("lim", 0.5f, 0.5f, w - 0.5f, h - 0.5f)
+        sh.setFloatUniform("dens", dens)
+        sh.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
+        sh.setFloatUniform("surface", o.edgeStrength, o.frost)
+        if (tint != null) {
+            val a = (Color.alpha(tint) / 255f) * (0.22f + o.alpha)
+            sh.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, a.coerceIn(0f, 0.85f))
+        } else sh.setFloatUniform("tint", 16f / 255f, 18f / 255f, 24f / 255f, o.alpha)
+        sh.setFloatUniform("touch", x, y, press)
+        val cm = ColorMatrix().apply { setSaturation(o.saturation) }
+        val bb = o.brightness
+        cm.postConcat(ColorMatrix(floatArrayOf(bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+        val br = Math.max(0.5f, o.blur * dens)
+        val inner = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm), RenderEffect.createBlurEffect(br, br, Shader.TileMode.CLAMP))
+        setBackdrop(t, RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(sh, "bg"), inner))
+    }
+
     /** 마지막으로 투명하게 만든 버튼 배경 */
     var fadedBg: Drawable? = null
     /** 지금 쓰는 뒤 화면 그림을 찍었을 때 이 유리가 있던 자리 (창 기준) */
@@ -594,6 +680,12 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
         }
         val bw = rect.width()
         val bh = rect.height()
+        // 실시간 (안드로이드 15+ 숨은 기능): 유리 칸 자체에 "뒤 화면 효과"를 단다. 그 프레임에 이미 그려진 뒤 화면을
+        // 그래픽 엔진이 바로 굴절시킨다 (찍어 두는 그림이 없어서 늦지 않고, 모양이 바뀌면 그 칸 크기를 그대로 따른다)
+        if (realtime) {
+            pushBackdrop(t ?: v, bw, bh, rr[0], tint, tx - rect.left, ty - rect.top)
+            return
+        }
         // 굴절 셰이더 (안드로이드 13+): 찍어 둔 뒤 화면을 물방울처럼 휘고 반사를 얹는다
         val ctl = controllers[v.rootView]
         val bgShader = ctl?.shotShader
@@ -610,6 +702,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
             val oy = sp?.get(1) ?: (loc[1] - rootLoc[1]).toFloat()
             sh.setFloatUniform("origin", ox + rect.left, oy + rect.top)
             sh.setFloatUniform("inv", 1f / ctl.scale)
+            sh.setFloatUniform("lim", -1e6f, -1e6f, 1e6f, 1e6f)
             sh.setFloatUniform("dens", v.resources.displayMetrics.density)
             sh.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
             sh.setFloatUniform("surface", o.edgeStrength, o.frost)
@@ -818,7 +911,7 @@ private fun recheck(v: View) {
         if (bg != null) unfade(bg)
         val smp = if (bg != null && t.isAttachedToWindow) sampleBg(t) else null
         if (smp == null) {
-            if (!d.off) { d.off = true; d.invalidateSelf() }
+            if (!d.off) { d.off = true; d.clearBackdrop(); d.invalidateSelf() }
             // 지금 배경이 투명한지 아직 다른 칸에 칠해졌는지 모르니, 이 버튼 안을 다시 찾는다
             val f = findButtonBg(v)
             if (f != null) {
@@ -866,6 +959,7 @@ val liquidGlassPlugin = plugin {
     var unhooks = mutableListOf<XC_MethodHook.Unhook>()
 
     start {
+        try { findBackdrop() } catch (t: Throwable) { backdropNote = "detect: $t" }
         try {
             // RN 은 nativeID 를 view.setTag(R.id.view_tag_native_id, 값) 으로 단다
             unhooks += XposedHelpers.findAndHookMethod(View::class.java, "setTag", Int::class.javaPrimitiveType, Any::class.java, object : XC_MethodHook() {
@@ -962,6 +1056,7 @@ val liquidGlassPlugin = plugin {
                 .put("frames", frames)
                 .put("faded", faded)
                 .put("shots", shots)
+                .put("mode", backdropNote)
                 .put("buttons", buttonsFound)
                 .put("probes", probesSeen)
                 .put("probed", probesRun)
@@ -986,7 +1081,7 @@ val liquidGlassPlugin = plugin {
         }
         controllers.clear()
         synchronized(glassViews) {
-            for (v in glassViews) if (v.foreground is GlassDrawable) v.post { v.foreground = null }
+            for (v in glassViews) (v.foreground as? GlassDrawable)?.let { d -> v.post { d.clearBackdrop(); v.foreground = null } }
             glassViews.clear()
         }
     }
