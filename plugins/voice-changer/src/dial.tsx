@@ -89,7 +89,7 @@ export function Dial({ voices, value, onChange, size = 260 }: { voices: DialVoic
         }),
     ).current
 
-    const pad = 56
+    const pad = 64
     const full = size + pad * 2
     const knob = size * 0.62
     const spin = rot.interpolate({ inputRange: [-360, 360], outputRange: ['-360deg', '360deg'] })
@@ -111,7 +111,7 @@ export function Dial({ voices, value, onChange, size = 260 }: { voices: DialVoic
                             Vibration.vibrate(8)
                             settle()
                         }}
-                        style={{ position: 'absolute', left: x - 40, top: y - 14, width: 80, height: 28, alignItems: 'center', justifyContent: 'center' }}
+                        style={{ position: 'absolute', left: x - 46, top: y - 14, width: 92, height: 28, alignItems: 'center', justifyContent: 'center' }}
                     >
                         <Text style={{ color: on ? '#ffffff' : 'rgba(255,255,255,0.45)', fontSize: on ? 15 : 13, fontWeight: on ? '700' : '500' }}>{v.short}</Text>
                     </Pressable>
@@ -145,17 +145,30 @@ export function Dial({ voices, value, onChange, size = 260 }: { voices: DialVoic
                         <View style={{ marginTop: 8, width: i === hot ? 4 : 2, height: i === hot ? 16 : 10, borderRadius: 2, backgroundColor: i === hot ? '#ffffff' : 'rgba(255,255,255,0.35)' }} />
                     </View>
                 ))}
-                <Animated.View
+                {/* 손잡이 몸통은 가만히 두고 (정가운데), 표시 막대만 가운데를 축으로 돈다 */}
+                <View
                     pointerEvents="none"
                     style={{
+                        position: 'absolute',
+                        left: (size - knob) / 2,
+                        top: (size - knob) / 2,
                         width: knob,
                         height: knob,
                         borderRadius: knob / 2,
                         backgroundColor: '#2b2d31',
                         borderWidth: 1,
                         borderColor: 'rgba(255,255,255,0.18)',
+                    }}
+                />
+                <Animated.View
+                    pointerEvents="none"
+                    style={{
+                        position: 'absolute',
+                        left: (size - knob) / 2,
+                        top: (size - knob) / 2,
+                        width: knob,
+                        height: knob,
                         alignItems: 'center',
-                        elevation: 8,
                         transform: [{ rotate: spin }],
                     }}
                 >
@@ -192,8 +205,10 @@ export function DialButton({ voices, value, onChange }: { voices: DialVoice[]; v
                     backgroundColor: active ? '#5865f2' : 'rgba(255,255,255,0.08)',
                 }}
             >
-                <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: '#ffffff', alignItems: 'center', transform: [{ rotate: `${angleOf(cur, n)}deg` }] }}>
-                    <View style={{ marginTop: 2, width: 3, height: 8, borderRadius: 1.5, backgroundColor: '#ffffff' }} />
+                <View style={{ width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: '#ffffff' }}>
+                    <View style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, alignItems: 'center', transform: [{ rotate: `${angleOf(cur, n)}deg` }] }}>
+                        <View style={{ marginTop: 1, width: 3, height: 8, borderRadius: 1.5, backgroundColor: '#ffffff' }} />
+                    </View>
                 </View>
             </Pressable>
             <Modal visible={open} transparent animationType="none" onRequestClose={close} statusBarTranslucent>

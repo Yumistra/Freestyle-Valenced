@@ -638,7 +638,7 @@ private class ModelGlass(v: View) {
         s.setFloatUniform("dens", dens)
         s.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
         s.setFloatUniform("surface", o.edgeStrength, o.frost)
-        val a = (Color.alpha(color) / 255f) * (0.55f + o.alpha)
+        val a = (Color.alpha(color) / 255f) * tintStrength(color, o)
         s.setFloatUniform("tint", Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f, a.coerceIn(0f, 0.85f))
         s.setFloatUniform("touch", tx, ty, press)
         val cm = ColorMatrix().apply { setSaturation(o.saturation) }
@@ -755,7 +755,9 @@ private fun decide(v: View) {
     watchScroll(v)
     val base = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden
     // 유리 그림 칸이 칸 안에 그려져서 움직임은 그대로 따라간다 (움직여도 유리)
-    val want = base && shown && (nodeBackdropMethod != null || (!moved && !ancMoved))
+    // 회전한 칸은 뒤 화면 효과가 엉뚱한 모양으로 잘려 나와서 유리를 달지 않는다
+    val rotated = v.rotation != 0f || v.rotationX != 0f || v.rotationY != 0f
+    val want = base && shown && !rotated && (nodeBackdropMethod != null || (!moved && !ancMoved))
     if (v.foreground is RimDrawable) v.foreground = null
     if (want == m.on) return
     m.on = want
@@ -769,6 +771,16 @@ private fun decide(v: View) {
 }
 
 private val visRect = android.graphics.Rect()
+
+/**
+ * 유리에 남기는 원래 색의 진하기. 선명한 색 (빨간 신규 알약, 고른 채널, 파란 버튼) 은 옅게 해서 뒤가 비치게,
+ * 회색 바탕 (꺼진 스위치 등) 은 진하게 남겨 모양이 사라지지 않게
+ */
+private fun tintStrength(c: Int, o: Optics): Float {
+    val hsv = FloatArray(3)
+    Color.colorToHSV(c, hsv)
+    return 0.26f + 0.36f * (1f - hsv[1]) + o.alpha * 0.4f
+}
 private val scrollRoots = WeakHashMap<View, Runnable>()
 
 /** 화면 밖에 있다가 스크롤로 들어온 칸: 스크롤이 멈추면 (0.12초) 그 창의 칸들을 다시 본다 */
@@ -1083,7 +1095,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
         sh.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
         sh.setFloatUniform("surface", o.edgeStrength, o.frost)
         if (tint != null) {
-            val a = (Color.alpha(tint) / 255f) * (0.55f + o.alpha)
+            val a = (Color.alpha(tint) / 255f) * tintStrength(tint, o)
             sh.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, a.coerceIn(0f, 0.85f))
         } else sh.setFloatUniform("tint", 16f / 255f, 18f / 255f, 24f / 255f, o.alpha)
         sh.setFloatUniform("touch", x, y, press)
@@ -1215,7 +1227,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
             sh.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
             sh.setFloatUniform("surface", o.edgeStrength, o.frost)
             if (tint != null) {
-                val a = (Color.alpha(tint) / 255f) * (0.55f + o.alpha)
+                val a = (Color.alpha(tint) / 255f) * tintStrength(tint, o)
                 sh.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, a.coerceIn(0f, 0.85f))
             } else {
                 sh.setFloatUniform("tint", 16f / 255f, 18f / 255f, 24f / 255f, o.alpha)
