@@ -617,7 +617,7 @@ private class ModelGlass(v: View) {
     fun push() {
         val v = view.get() ?: return
         if (!on) {
-            if (key != null) { nodeBackdrop(null); key = null; v.invalidate() }
+            if (key != null) { if (nodeBackdropMethod == null) setBackdrop(v, null) else nodeBackdrop(null); key = null; v.invalidate() }
             return
         }
         val s = sh ?: return
@@ -651,12 +651,15 @@ private class ModelGlass(v: View) {
         if (first || recW != w.toInt() || recH != h.toInt()) {
             // 비어 있지 않게 투명한 사각형 하나 (빈 칸은 그리지 않고 건너뛸 수 있다)
             val c = node.beginRecording(w.toInt(), h.toInt())
-            c.drawColor(Color.TRANSPARENT)
+            // 완전 투명은 그래픽 엔진이 "그릴 것 없음" 으로 보고 칸째 건너뛴다 (뒤 화면 효과도 같이 빠진다): 거의 안 보이는 점 하나
+            c.drawRect(0f, 0f, w, h, dotPaint)
             node.endRecording()
             recW = w.toInt()
             recH = h.toInt()
         }
-        nodeBackdrop(RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(s, "bg"), inner))
+        val fx = RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(s, "bg"), inner)
+        if (nodeBackdropMethod == null) { setBackdrop(v, fx); return }
+        nodeBackdrop(fx)
         // 칸의 그림 목록에 이 유리 칸을 넣으려면 한 번 다시 그려야 한다 (효과만 바뀔 때는 필요 없다)
         if (first) v.invalidate()
     }
@@ -666,6 +669,7 @@ private class ModelGlass(v: View) {
      * 유리가 원래 자리에 남지만, 안에 그린 그림 칸은 칸의 움직임을 그대로 따라간다
      */
     val node = RenderNode("ogui-model")
+    private val dotPaint = Paint().apply { color = Color.argb(1, 0, 0, 0) }
     private var recW = -1
     private var recH = -1
     var hasFx = false
@@ -1609,7 +1613,7 @@ val liquidGlassPlugin = plugin {
                 .put("frames", frames)
                 .put("faded", faded)
                 .put("shots", shots)
-                .put("mode", if (modelOn) "model" else backdropNote)
+                .put("mode", if (modelOn) (if (nodeBackdropMethod != null) "model+node" else "model") else backdropNote)
                 .put("model", modelOn)
                 .put("modelGlass", modelCount)
                 .put("glass", try { glassList() } catch (t: Throwable) { "list: $t" })
