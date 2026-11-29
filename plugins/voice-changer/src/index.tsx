@@ -2,8 +2,11 @@ import { ToastActionCreators } from '@valenced/discord/actions'
 import { Clipboard } from '@valenced/externals/react-native-clipboard'
 import { Design } from '@valenced/discord/design'
 import { callNativeMethod } from '@valenced/modules/native'
-import { useEffect, useState } from 'react'
+import { getModuleWithImportedPath, waitForModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
+import { instead } from '@valenced/patcher'
+import { Children, cloneElement, createElement, isValidElement, useEffect, useState } from 'react'
 import { ScrollView, View } from 'react-native'
+import { Dial, DialButton } from './dial'
 
 /**
  * Voice Changer (test): 음성 채널에서 내 마이크 소리를 바꾼다.
@@ -14,13 +17,13 @@ import { ScrollView, View } from 'react-native'
 const NATIVE = 'yumistra.voice-changer'
 const native = (name: string, args: any[] = []) => Promise.resolve((callNativeMethod as any)(`${NATIVE}.${name}`, args))
 
-const VOICES: Array<{ id: string; label: string; icon: string }> = [
-    { id: 'off', label: 'Off (your normal voice)', icon: 'MicrophoneIcon' },
-    { id: 'girl', label: 'Girl voice', icon: 'StarIcon' },
-    { id: 'deep', label: 'Deep man voice', icon: 'ShieldIcon' },
-    { id: 'baby', label: 'Baby voice', icon: 'HeartIcon' },
-    { id: 'mommy', label: 'Mommy voice', icon: 'HeartIcon' },
-    { id: 'bad', label: 'BAD VOICE (loud, cheap mic)', icon: 'WarningIcon' },
+const VOICES: Array<{ id: string; label: string; short: string }> = [
+    { id: 'off', label: 'Off (your normal voice)', short: 'Off' },
+    { id: 'girl', label: 'Girl voice', short: 'Girl' },
+    { id: 'deep', label: 'Deep man voice', short: 'Deep' },
+    { id: 'baby', label: 'Baby voice', short: 'Baby' },
+    { id: 'mommy', label: 'Mommy voice', short: 'Mommy' },
+    { id: 'bad', label: 'BAD VOICE (loud, cheap mic)', short: 'BAD' },
 ]
 
 let storage: any
@@ -30,7 +33,7 @@ const send = () => native('set', [voice()]).catch(() => {})
 
 function SettingsPage() {
     storage?.use?.()
-    const { Text, Button, TableRowGroup, TableRow, TableRadioGroup, TableRadioRow } = Design as any
+    const { Text, Button } = Design as any
     const [st, setSt] = useState<any>({})
     useEffect(() => {
         let alive = true
@@ -49,22 +52,16 @@ function SettingsPage() {
         storage?.set?.({ ...(storage?.cache ?? {}), voice: id }, true)
         send()
     }
-    const radio = TableRadioGroup && TableRadioRow
+    const cur = VOICES.find(v => v.id === voice()) ?? VOICES[0]
     return (
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 16 }}>
-            {radio ? (
-                <TableRadioGroup title="Voice" value={voice()} onChange={pick}>
-                    {VOICES.map(v => (
-                        <TableRadioRow key={v.id} label={v.label} value={v.id} />
-                    ))}
-                </TableRadioGroup>
-            ) : (
-                <TableRowGroup title="Voice">
-                    {VOICES.map(v => (
-                        <TableRow key={v.id} label={`${voice() === v.id ? '● ' : '○ '}${v.label}`} onPress={() => pick(v.id)} />
-                    ))}
-                </TableRowGroup>
-            )}
+            <View style={{ alignItems: 'center', gap: 2 }}>
+                <Text variant="heading-lg/bold">{cur.label}</Text>
+                <Text variant="text-sm/medium" color="text-muted">
+                    Turn the dial, or tap a name
+                </Text>
+            </View>
+            <Dial voices={VOICES} value={voice()} onChange={pick} />
             <View style={{ gap: 4 }}>
                 <Text variant="heading-sm/bold">Test status</Text>
                 <Text variant="text-sm/medium" color="text-muted">
@@ -95,11 +92,64 @@ function SettingsPage() {
     )
 }
 
+/** 통화 화면 아래 버튼 줄의 다이얼 버튼 (고른 목소리가 바뀌면 다시 그린다) */
+function CallDial() {
+    storage?.use?.()
+    return (
+        <DialButton
+            voices={VOICES}
+            value={voice()}
+            onChange={id => {
+                storage?.set?.({ ...(storage?.cache ?? {}), voice: id }, true)
+                send()
+            }}
+        />
+    )
+}
+
+const ACTION_BAR = 'modules/video_calls/native/components/ChannelCallActionBar.tsx'
+
+/** 통화 화면 아래 버튼 줄 (카메라, 화면 공유, 마이크, 사운드보드, 나가기) 에 다이얼 버튼을 하나 더 넣는다 */
+function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
+    const patch = (mod: any) => {
+        if (!mod || typeof mod.default !== 'function' || mod.__vcDial) return
+        mod.__vcDial = true
+        cleanup(
+            instead(mod, 'default', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+                const el = orig.apply(this, args)
+                try {
+                    const dial = createElement(CallDial, { key: 'vc-dial' })
+                    if (isValidElement(el) && (el.props as any)?.children != null) {
+                        const kids = Children.toArray((el.props as any).children)
+                        // 나가기(빨간) 버튼 바로 앞에
+                        const at = Math.max(0, kids.length - 1)
+                        kids.splice(at, 0, dial)
+                        return cloneElement(el, undefined, ...kids)
+                    }
+                    return createElement(View, { style: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' } }, el, dial)
+                } catch {
+                    return el
+                }
+            }) as any,
+            () => {
+                mod.__vcDial = false
+            },
+        )
+    }
+    getModuleWithImportedPath(ACTION_BAR, (m: any) => {
+        if (m) patch(m)
+        else cleanup(waitForModuleWithImportedPath(ACTION_BAR, (x: any) => void patch(x)) as any)
+    })
+}
+
 export default plugin({
     jsonStorage: { load: true, default: { voice: 'off' } },
     start({ cleanup, jsonStorage }: any) {
         storage = jsonStorage
         send()
+        try {
+            patchCallBar(cleanup)
+        } catch {}
         // 저장된 설정을 읽어 오는 데 시간이 걸릴 수 있어서 조금 뒤에 한 번 더
         const again = [1500, 5000].map(ms => setTimeout(send, ms))
         cleanup(() => again.forEach(clearTimeout), () => native('set', ['off']).catch(() => {}))
