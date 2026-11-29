@@ -419,12 +419,24 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
             val d = v.foreground as? GlassDrawable ?: continue
             val t = d.target ?: continue
             val bg = t.background ?: continue
+            // 같은 배경의 색만 바뀌는 경우 (스위치 켜고 끄기): 배경 안의 색 값을 바로 읽는다
+            if (bg === d.fadedBg) {
+                val c = readColor(bg)
+                if (c != null && c != d.lastColor) {
+                    d.lastColor = c
+                    if (Color.alpha(c) < 40) { if (!d.off) { d.off = true; d.clearBackdrop(); d.invalidateSelf() } }
+                    else { d.tint = c; d.off = false; d.invalidateSelf() }
+                }
+                continue
+            }
             if (bg !== d.fadedBg) {
                 d.fadedBg = bg
                 try {
                     unfade(bg)
                     val smp = sampleBg(t)
                     if (smp != null) {
+                        learnColor(bg, smp.first)
+                        d.lastColor = readColor(bg)
                         d.tint = smp.first
                         d.off = false
                         d.invalidateSelf()
@@ -504,6 +516,59 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
 }
 
 @Volatile private var shots = 0L
+
+/**
+ * 배경 그림 안에서 색 값이 들어 있는 곳 (배경 종류마다 한 번 찾아 둔다). 디스코드 코드는 이름이 섞여 있어서
+ * 그려서 잰 색과 같은 정수 값을 가진 칸을 찾아 그 길을 기억한다
+ */
+private val colorPaths = HashMap<Class<*>, List<java.lang.reflect.Field>>()
+private val colorMiss = HashSet<Class<*>>()
+
+private fun sameColor(a: Int, b: Int) =
+    Math.abs(Color.red(a) - Color.red(b)) <= 2 && Math.abs(Color.green(a) - Color.green(b)) <= 2 &&
+        Math.abs(Color.blue(a) - Color.blue(b)) <= 2 && Math.abs(Color.alpha(a) - Color.alpha(b)) <= 4
+
+private fun fieldsOf(c: Class<*>): List<java.lang.reflect.Field> {
+    val out = ArrayList<java.lang.reflect.Field>()
+    var k: Class<*>? = c
+    while (k != null && k != Any::class.java && !k.name.startsWith("android.graphics.drawable.Drawable")) {
+        for (f in k.declaredFields) if (!java.lang.reflect.Modifier.isStatic(f.modifiers)) { f.isAccessible = true; out.add(f) }
+        k = k.superclass
+    }
+    return out
+}
+
+private fun learnColor(bg: Drawable, color: Int) {
+    val cls = bg.javaClass
+    if (colorPaths.containsKey(cls) || colorMiss.contains(cls)) return
+    fun search(o: Any, depth: Int, path: List<java.lang.reflect.Field>): List<java.lang.reflect.Field>? {
+        for (f in fieldsOf(o.javaClass)) {
+            try {
+                if (f.type == Int::class.javaPrimitiveType) {
+                    if (sameColor(f.getInt(o), color)) return path + f
+                } else if (depth < 2 && !f.type.isPrimitive && f.type != String::class.java) {
+                    val x = f.get(o) ?: continue
+                    if (x is Drawable || x.javaClass.name.startsWith("com.facebook") || x.javaClass.`package`?.name?.length ?: 0 <= 2) {
+                        search(x, depth + 1, path + f)?.let { return it }
+                    }
+                    if (x is Array<*>) for (e in x) if (e is Drawable) search(e, depth + 1, path + f)?.let { _ -> }
+                }
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+    val p = try { search(bg, 0, emptyList()) } catch (_: Throwable) { null }
+    if (p != null) colorPaths[cls] = p else colorMiss.add(cls)
+}
+
+private fun readColor(bg: Drawable): Int? {
+    val p = colorPaths[bg.javaClass] ?: return null
+    return try {
+        var o: Any = bg
+        for (i in 0 until p.size - 1) o = p[i].get(o) ?: return null
+        p.last().getInt(o)
+    } catch (_: Throwable) { null }
+}
 
 /** 안드로이드의 숨은 View.setBackdropRenderEffect (뒤 화면에 효과). 있으면 실시간 유리 */
 private var backdropMethod: java.lang.reflect.Method? = null
@@ -591,6 +656,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
 
     /** 마지막으로 투명하게 만든 버튼 배경 */
     var fadedBg: Drawable? = null
+    var lastColor: Int? = null
     /** 지금 쓰는 뒤 화면 그림을 찍었을 때 이 유리가 있던 자리 (창 기준) */
     @Volatile var shotPos: FloatArray? = null
     /**
