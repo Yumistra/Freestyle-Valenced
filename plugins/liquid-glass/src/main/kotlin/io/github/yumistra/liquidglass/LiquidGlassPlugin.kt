@@ -428,7 +428,7 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
                     // 새로 끼운 안쪽은 불투명해서 다시 투명하게 해야 한다 (안 하면 다음에 누를 때까지 원래 색이 그대로 보인다)
                     fade(bg, 0f)
                     t.invalidate()
-                    if (Color.alpha(c) < 40) { if (!d.off) { d.off = true; d.clearBackdrop(); d.invalidateSelf() } }
+                    if (Color.alpha(c) < 40) { unfade(bg); if (!d.off) { d.off = true; d.clearBackdrop(); d.invalidateSelf() } }
                     else { d.tint = c; d.off = false; d.invalidateSelf() }
                 }
                 continue
@@ -646,7 +646,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
         sh.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
         sh.setFloatUniform("surface", o.edgeStrength, o.frost)
         if (tint != null) {
-            val a = (Color.alpha(tint) / 255f) * (0.22f + o.alpha)
+            val a = (Color.alpha(tint) / 255f) * (0.55f + o.alpha)
             sh.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, a.coerceIn(0f, 0.85f))
         } else sh.setFloatUniform("tint", 16f / 255f, 18f / 255f, 24f / 255f, o.alpha)
         sh.setFloatUniform("touch", x, y, press)
@@ -777,7 +777,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
             sh.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
             sh.setFloatUniform("surface", o.edgeStrength, o.frost)
             if (tint != null) {
-                val a = (Color.alpha(tint) / 255f) * (0.22f + o.alpha)
+                val a = (Color.alpha(tint) / 255f) * (0.55f + o.alpha)
                 sh.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, a.coerceIn(0f, 0.85f))
             } else {
                 sh.setFloatUniform("tint", 16f / 255f, 18f / 255f, 24f / 255f, o.alpha)
