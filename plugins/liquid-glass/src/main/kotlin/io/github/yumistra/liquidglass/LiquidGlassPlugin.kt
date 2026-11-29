@@ -120,7 +120,12 @@ half4 main(float2 xy) {
     // 반사: 왼쪽 위에서 오는 빛이 그쪽 가장자리에 맺히고, 반대쪽에는 약하게 되비친다
     float2 L = normalize(float2(-0.55, -0.85));
     float facing = dot(g, L);
-    hi += (pow(max(facing, 0.0), 3.0) * 0.55 + pow(max(-facing, 0.0), 3.0) * 0.18) * band * surface.x * 1.6;
+    // 반사: 가장자리 빛띠를 조금 넓게 (얇으면 반사가 거의 안 보인다)
+    float wide = exp(-abs(d) / (6.0 * dens));
+    hi += (pow(max(facing, 0.0), 2.0) * 0.6 + pow(max(-facing, 0.0), 3.0) * 0.2) * wide * surface.x * 1.4;
+    // 위쪽에 비치는 넓고 옅은 하늘빛 (유리 윗면 반사)
+    float top = clamp(1.0 - xy.y / max(size.y, 1.0), 0.0, 1.0);
+    hi += pow(top, 3.0) * 0.07 * mask;
     col += hi;
     col = mix(col, float3(dot(col, float3(0.2126, 0.7152, 0.0722))), surface.y * 0.08);
     // 색 막 (버튼은 버튼 색)
@@ -592,6 +597,8 @@ private class ModelGlass(v: View) {
     val corner = floatArrayOf(Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN)
     var on = false
     var border = false
+    var opacity = 1f
+    var listening = false
     val borderW = FloatArray(5)
     var press = 0f
     var tx = 0f
@@ -662,6 +669,24 @@ private class ModelGlass(v: View) {
 }
 
 private val models = WeakHashMap<View, ModelGlass>()
+private val gradients = WeakHashMap<View, Boolean>()
+private val gradientFaded = WeakHashMap<View, Float>()
+
+/** 큰 그라데이션 바탕 (자식 없는 배경 층) 만 반투명하게 */
+private fun gradientAlpha(v: View) {
+    val dm = v.resources.displayMetrics
+    val big = v.width >= dm.widthPixels * 0.6f && v.height >= dm.heightPixels * 0.2f
+    val layer = v !is ViewGroup || v.childCount == 0
+    val want = glassOn && modelOn && big && layer
+    val was = gradientFaded[v]
+    if (want && was == null) {
+        gradientFaded[v] = v.alpha
+        v.alpha = v.alpha * 0.5f
+    } else if (!want && was != null) {
+        gradientFaded.remove(v)
+        v.alpha = was
+    }
+}
 @Volatile private var modelOn = false
 @Volatile private var modelCount = 0
 private var setBgMethod: java.lang.reflect.Member? = null
@@ -670,16 +695,28 @@ private var bgManager: Any? = null
 /** 이 칸을 유리로 할지 정하고, 바뀌면 실제 배경색을 맞춰 넣는다 */
 private fun decide(v: View) {
     val m = models[v] ?: return
+    if (!m.listening) {
+        m.listening = true
+        v.addOnLayoutChangeListener(m.listener)
+    }
     val anyR = m.corner.any { !it.isNaN() && it > 0f }
+    // 아직 크기가 없으면 (막 만들어져 자식이 붙기 전) 정하지 않는다: 첫 배치 때 다시 본다
+    if (v.width <= 0 && !m.on) return
+    // 자식이 없는 색 칸은 버튼이 아니라 그림 위에 덮는 막 (아바타 테두리, 반짝이 자리 등): 유리로 하면 아래 그림이 흐려진다
+    val leaf = v is ViewGroup && v.childCount == 0 && !m.border
+    // 안 보이게 해 둔 칸 (투명도 0) 은 유리도 안 보여야 한다
+    var hidden = m.opacity < 0.05f
+    var p = v.parent as? View
+    var n = 0
+    while (!hidden && p != null && n++ < 8) { if (p.alpha < 0.05f) hidden = true; p = p.parent as? View }
     // 10dp 아래 (상태 점 등) 만 뺀다
     val small = v.width > 0 && (v.width < dp(v, 10f) || v.height < dp(v, 10f))
     // 색이 칠해졌거나, 테두리만 있는 둥근 칸 (라디오 버튼 동그라미, 윤곽선 버튼)
-    val want = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small
+    val want = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden
     if (want == m.on) return
     m.on = want
     if (want) {
         modelCount++
-        v.addOnLayoutChangeListener(m.listener)
         realBg(v, Color.TRANSPARENT)
     } else {
         realBg(v, m.color)
@@ -747,6 +784,35 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
             }
         })
     }
+    var ok: Class<*>? = rvm
+    var opM: java.lang.reflect.Method? = null
+    while (ok != null && opM == null) {
+        opM = ok.declaredMethods.firstOrNull { it.name == "setOpacity" && it.parameterTypes.size == 2 && it.parameterTypes[1] == Float::class.javaPrimitiveType }
+        ok = ok.superclass
+    }
+    if (opM != null) out += XposedBridge.hookMethod(opM, object : XC_MethodHook() {
+        override fun afterHookedMethod(param: MethodHookParam) {
+            val v = param.args[0] as? View ?: return
+            val m = models[v] ?: return
+            m.opacity = param.args[1] as? Float ?: 1f
+            decide(v)
+            if (m.on) m.push()
+        }
+    })
+    // 그라데이션 바탕 (꾸민 프로필 색 등): 색은 남기고 반투명하게 해서 뒤의 유리가 보이게
+    try {
+        val lgm = Class.forName("com.rnlineargradient.LinearGradientManager", false, cl)
+        for (mth in lgm.declaredMethods) {
+            if (mth.name != "setColors" || mth.parameterTypes.size != 2 || mth.parameterTypes[0] != View::class.java) continue
+            out += XposedBridge.hookMethod(mth, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val v = param.args[0] as? View ?: return
+                    if (gradients.put(v, true) == null) v.addOnLayoutChangeListener { x, _, _, _, _, _, _, _, _ -> gradientAlpha(x) }
+                    gradientAlpha(v)
+                }
+            })
+        }
+    } catch (_: Throwable) {}
     for (mth in rvm.declaredMethods) {
         if (mth.name != "setBorderWidth" || mth.parameterTypes.size != 3) continue
         out += XposedBridge.hookMethod(mth, object : XC_MethodHook() {
@@ -1355,6 +1421,7 @@ val liquidGlassPlugin = plugin {
                 synchronized(glassViews) { for (v in glassViews) v.post { v.invalidate() } }
                 val ms = synchronized(models) { models.keys.toList() }
                 for (v in ms) v.post { decide(v); models[v]?.push() }
+                for (v in synchronized(gradients) { gradients.keys.toList() }) v.post { gradientAlpha(v) }
                 true
             } catch (t: Throwable) {
                 lastError = "config: $t"
@@ -1398,6 +1465,7 @@ val liquidGlassPlugin = plugin {
         modelOn = false
         val ms = synchronized(models) { models.keys.toList() }
         for (v in ms) v.post { decide(v) }
+        for (v in synchronized(gradients) { gradients.keys.toList() }) v.post { gradientAlpha(v) }
         synchronized(glassViews) {
             for (v in glassViews) (v.foreground as? GlassDrawable)?.let { d -> v.post { d.clearBackdrop(); v.foreground = null } }
             glassViews.clear()
