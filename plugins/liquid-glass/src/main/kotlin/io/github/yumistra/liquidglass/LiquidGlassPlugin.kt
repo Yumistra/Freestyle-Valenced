@@ -616,6 +616,7 @@ private class ModelGlass(v: View) {
     }
     var borderColor: Int? = null
     var nested = false
+    var why = "?"
 
     fun radiusPx(i: Int, v: View): Float {
         val c = if (!corner[i].isNaN()) corner[i] else if (!corner[0].isNaN()) corner[0] else 0f
@@ -778,7 +779,9 @@ private fun decide(v: View) {
         v.getLocationOnScreen(barLoc)
         bar = barLoc[1] < dm.heightPixels * 0.2f || barLoc[1] + v.height > dm.heightPixels * 0.8f
     }
-    val base = glassOn && modelOn && (Color.alpha(m.color) >= 8 || m.border) && (anyR || (bar && Color.alpha(m.color) >= 30)) && !small && !leaf && !hidden
+    // 그림 위에 덮인 칸 (아바타 테두리 고리, 사진 위 막) 은 유리로 하면 아래 그림이 흐려진다
+    val overImg = overImage(v)
+    val base = glassOn && modelOn && (Color.alpha(m.color) >= 8 || m.border) && (anyR || (bar && Color.alpha(m.color) >= 30)) && !small && !leaf && !hidden && !overImg
     // 유리 그림 칸이 칸 안에 그려져서 움직임은 그대로 따라간다 (움직여도 유리)
     // 회전한 칸은 뒤 화면 효과가 엉뚱한 모양으로 잘려 나와서 유리를 달지 않는다
     val rotated = v.rotation != 0f || v.rotationX != 0f || v.rotationY != 0f
@@ -789,7 +792,11 @@ private fun decide(v: View) {
     // 열려 있는 유리 시트 안에 든 칸만 (유리 카드 안의 버튼은 따로 유리: 시트처럼 판 전체가 유리인 곳만 겹침을 막는다)
     while (!inGlass && q != null && qn++ < 24) {
         val sg = sheetPanes[q]
-        if (sg != null && sg.isAttachedToWindow && sg.isShown) inGlass = true
+        // 시트가 실제로 화면에 떠 있고, 이 칸이 그 시트 자리 안에 있을 때만 (닫혀서 화면 밖에 남은 시트가 화면 전체를 막던 문제)
+        if (sg != null && sg.isAttachedToWindow && sg.isShown && sg.getGlobalVisibleRect(sheetRect) && sheetRect.width() > 0 && sheetRect.height() > 0) {
+            v.getGlobalVisibleRect(visRect)
+            if (sheetRect.contains(visRect.centerX(), visRect.centerY())) inGlass = true
+        }
         q = q.parent as? View
     }
     val nest = base && shown && !rotated && inGlass
@@ -799,6 +806,20 @@ private fun decide(v: View) {
         else if (!m.on) realBg(v, m.color)
     }
     val want = base && shown && !rotated && !inGlass && (nodeBackdropMethod != null || (!moved && !ancMoved))
+    m.why = when {
+        want -> ""
+        !glassOn || !modelOn -> "off"
+        Color.alpha(m.color) < 8 && !m.border -> "nocolor"
+        !(anyR || (bar && Color.alpha(m.color) >= 30)) -> "square"
+        small -> "small"
+        leaf -> "leaf"
+        hidden -> "hidden"
+        overImg -> "overimg"
+        !shown -> "notshown"
+        rotated -> "rotated"
+        inGlass -> "insheet"
+        else -> "moved"
+    }
     if (v.foreground is RimDrawable) v.foreground = null
     if (want == m.on) return
     m.on = want
@@ -823,6 +844,33 @@ private fun redecideInside(g: ViewGroup, depth: Int) {
 }
 
 private val visRect = android.graphics.Rect()
+private val sheetRect = android.graphics.Rect()
+private val imgRect = android.graphics.Rect()
+
+/** 같은 부모 안에서 먼저 그려진 그림 (아바타, 사진) 위에 반 넘게 겹쳐 덮인 칸인지 */
+private fun overImage(v: View): Boolean {
+    val g = v.parent as? ViewGroup ?: return false
+    val idx = g.indexOfChild(v)
+    if (idx <= 0) return false
+    val a = v.width.toLong() * v.height
+    if (a <= 0) return false
+    fun isImg(c: View) = c is android.widget.ImageView || c.javaClass.name.contains("Image", true)
+    for (i in 0 until idx) {
+        val c = g.getChildAt(i)
+        if (c.visibility != View.VISIBLE) continue
+        val cands = ArrayList<View>()
+        if (isImg(c)) cands.add(c)
+        else if (c is ViewGroup) for (j in 0 until Math.min(c.childCount, 4)) { val d = c.getChildAt(j); if (isImg(d)) cands.add(d) }
+        for (img in cands) {
+            val l = Math.max(v.left, img.left + (if (img === c) 0 else c.left))
+            val t = Math.max(v.top, img.top + (if (img === c) 0 else c.top))
+            val r = Math.min(v.right, img.right + (if (img === c) 0 else c.left))
+            val b = Math.min(v.bottom, img.bottom + (if (img === c) 0 else c.top))
+            if (r > l && b > t && (r - l).toLong() * (b - t) * 2 >= a) return true
+        }
+    }
+    return false
+}
 private val barLoc = IntArray(2)
 /** 유리 시트의 판 (이 안의 칸은 유리 안에 든 것) */
 private val sheetPanes = WeakHashMap<View, View>()
@@ -903,11 +951,11 @@ private fun glassList(): String {
     val ms = synchronized(models) { models.entries.toList() }
     val loc = IntArray(2)
     for ((v, m) in ms) {
-        if (sb.length > 5000) break
+        if (sb.length > 9000) break
         if (!v.isAttachedToWindow || !v.isShown || Color.alpha(m.color) < 30) continue
         v.getLocationOnScreen(loc)
         val kids = if (v is ViewGroup) (0 until Math.min(v.childCount, 4)).joinToString("/") { v.getChildAt(it).javaClass.simpleName } else ""
-        sb.append(if (m.on) "G " else if (v.foreground is RimDrawable) "R " else "- ")
+        sb.append(if (m.on) "G " else if (v.foreground is RimDrawable) "R " else "- ${m.why} ")
             .append("${v.width}x${v.height}@${loc[0]},${loc[1]} c=${Integer.toHexString(m.color)} a=${"%.2f".format(v.alpha)} t=${v.translationX.toInt()},${v.translationY.toInt()} kids=$kids\n")
     }
     return sb.toString()
