@@ -723,11 +723,17 @@ private fun gradientAlpha(v: View) {
     val dm = v.resources.displayMetrics
     val big = v.width >= dm.widthPixels * 0.6f && v.height >= dm.heightPixels * 0.2f
     val layer = v !is ViewGroup || v.childCount == 0
-    val want = glassOn && modelOn && big && layer
+    // 화면 위, 아래 가장자리에 깔린 어두운 그라데이션 (입력칸이나 안내 막대 뒤, 머리줄 아래) 은 아예 숨겨서 뒤가 비치게
+    var edge = false
+    if (layer && v.width >= dm.widthPixels * 0.9f && v.isAttachedToWindow) {
+        v.getLocationOnScreen(barLoc)
+        edge = barLoc[1] + v.height > dm.heightPixels * 0.75f || barLoc[1] < dm.heightPixels * 0.2f
+    }
+    val want = glassOn && modelOn && (big || edge) && layer
     val was = gradientFaded[v]
     if (want && was == null) {
         gradientFaded[v] = v.alpha
-        v.alpha = v.alpha * 0.5f
+        v.alpha = if (edge && !big) 0f else v.alpha * 0.5f
     } else if (!want && was != null) {
         gradientFaded.remove(v)
         v.alpha = was
@@ -780,8 +786,10 @@ private fun decide(v: View) {
     var inGlass = false
     var q = v.parent as? View
     var qn = 0
+    // 열려 있는 유리 시트 안에 든 칸만 (유리 카드 안의 버튼은 따로 유리: 시트처럼 판 전체가 유리인 곳만 겹침을 막는다)
     while (!inGlass && q != null && qn++ < 24) {
-        if (models[q]?.on == true || q in sheetPanes) inGlass = true
+        val sg = sheetPanes[q]
+        if (sg != null && sg.isAttachedToWindow && sg.isShown) inGlass = true
         q = q.parent as? View
     }
     val nest = base && shown && !rotated && inGlass
@@ -817,7 +825,7 @@ private fun redecideInside(g: ViewGroup, depth: Int) {
 private val visRect = android.graphics.Rect()
 private val barLoc = IntArray(2)
 /** 유리 시트의 판 (이 안의 칸은 유리 안에 든 것) */
-private val sheetPanes: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
+private val sheetPanes = WeakHashMap<View, View>()
 
 /**
  * 유리에 남기는 원래 색의 진하기. 선명한 색 (빨간 신규 알약, 고른 채널, 파란 버튼) 은 옅게 해서 뒤가 비치게,
@@ -1407,7 +1415,13 @@ private fun install(v: View, d: GlassDrawable, sheet: Boolean) {
         glassViews.add(v)
         if (sheet) sheetGlass.add(v)
     }
-    if (sheet) v.post { try { sheetPanes.add(paneOf(v)) } catch (_: Throwable) {} }
+    if (sheet) v.post {
+        try {
+            val pane = paneOf(v)
+            // 창 전체 크기까지 올라간 판은 시트가 아니다 (그러면 화면의 모든 칸이 "시트 안" 이 돼 버린다)
+            if (pane.height < v.rootView.height - 2 || pane.width < v.rootView.width - 2) sheetPanes[pane] = v
+        } catch (_: Throwable) {}
+    }
     ensureController(v)
     val hook = { root: View -> ensureController(root) }
     if (v.isAttachedToWindow) hook(v.rootView)
