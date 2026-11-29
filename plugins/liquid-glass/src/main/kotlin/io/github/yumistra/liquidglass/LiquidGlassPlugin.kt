@@ -74,6 +74,7 @@ uniform float2 surface;
 uniform float4 tint;
 uniform float3 touch;
 uniform float4 lim;
+uniform float4 rim;
 
 float sdRR(float2 p, float2 h, float r) {
     float2 q = abs(p) - h + r;
@@ -126,7 +127,8 @@ half4 main(float2 xy) {
     // 위쪽에 비치는 넓고 옅은 하늘빛 (유리 윗면 반사)
     float top = clamp(1.0 - xy.y / max(size.y, 1.0), 0.0, 1.0);
     hi += pow(top, 3.0) * 0.07 * mask;
-    col += hi;
+    // 빛 띠는 칸의 테두리 색을 따른다 (파란 테두리면 파란 빛)
+    col += hi * mix(float3(1.0), rim.rgb, rim.a);
     col = mix(col, float3(dot(col, float3(0.2126, 0.7152, 0.0722))), surface.y * 0.08);
     // 색 막 (버튼은 버튼 색)
     col = mix(col, tint.rgb, tint.a);
@@ -315,7 +317,8 @@ private fun seeThrough(pane: View, glass: View) {
             seen.add(bg)
             val surface = v.width >= pane.width * 0.9f && v.height >= pane.height * 0.6f
             if (surface && surfaceKinds.length < 200) surfaceKinds += (if (surfaceKinds.isEmpty()) "" else ", ") + bg.javaClass.simpleName
-            fade(bg, if (surface) 0f else contentAlpha)
+            // 시트 안의 넓은 바탕 (반응 보기의 머리줄, 목록 바탕 등) 은 다 투명하게: 유리 시트 하나만 보이게
+            fade(bg, 0f)
             v.invalidate()
         }
         if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i), depth + 1)
@@ -607,7 +610,12 @@ private class ModelGlass(v: View) {
     var anim: android.animation.ValueAnimator? = null
     private var key: String? = null
     private val sh: android.graphics.RuntimeShader? = try { android.graphics.RuntimeShader(GLASS_SHADER) } catch (t: Throwable) { lastError = "shader: $t"; null }
-    val listener = View.OnLayoutChangeListener { x, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) { decide(x); push() } }
+    // 크기만이 아니라 자리가 바뀌어도 다시 본다: 목록에서 다시 쓰는 칸은 크기는 같고 자리만 바뀐다 (플러그인 목록, 설정 줄)
+    val listener = View.OnLayoutChangeListener { x, l, t, r, b, ol, ot, or, ob ->
+        if (r - l != or - ol || b - t != ob - ot || l != ol || t != ot) { decide(x); push() }
+    }
+    var borderColor: Int? = null
+    var nested = false
 
     fun radiusPx(i: Int, v: View): Float {
         val c = if (!corner[i].isNaN()) corner[i] else if (!corner[0].isNaN()) corner[0] else 0f
@@ -625,7 +633,7 @@ private class ModelGlass(v: View) {
         val h = v.height.toFloat()
         if (w <= 0f || h <= 0f) return
         val o = optics
-        val k = "${w.toInt()},${h.toInt()},$color,${(press * 40).toInt()},${(tx / 4).toInt()},${(ty / 4).toInt()},${System.identityHashCode(o)},${corner.joinToString()}"
+        val k = "${w.toInt()},${h.toInt()},$color,${(press * 40).toInt()},${(tx / 4).toInt()},${(ty / 4).toInt()},${System.identityHashCode(o)},${corner.joinToString()},$borderColor"
         if (k == key) return
         key = k
         val dens = v.resources.displayMetrics.density
@@ -639,9 +647,12 @@ private class ModelGlass(v: View) {
         s.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
         s.setFloatUniform("surface", o.edgeStrength, o.frost)
         val dm = v.resources.displayMetrics
-        val a = (Color.alpha(color) / 255f) * tintStrength(color, o, w * h > dm.widthPixels * dm.heightPixels * 0.12f)
+        val a = (Color.alpha(color) / 255f) * (tintStrength(color, o, w * h > dm.widthPixels * dm.heightPixels * 0.12f) + if (Math.min(w, h) < dp(v, 40f)) 0.2f else 0f)
         s.setFloatUniform("tint", Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f, a.coerceIn(0f, 0.85f))
         s.setFloatUniform("touch", tx, ty, press)
+        val bc = borderColor
+        if (bc != null && Color.alpha(bc) > 20) s.setFloatUniform("rim", Color.red(bc) / 255f, Color.green(bc) / 255f, Color.blue(bc) / 255f, 0.85f)
+        else s.setFloatUniform("rim", 0f, 0f, 0f, 0f)
         val cm = ColorMatrix().apply { setSaturation(o.saturation) }
         val bb = o.brightness
         cm.postConcat(ColorMatrix(floatArrayOf(bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
@@ -754,24 +765,59 @@ private fun decide(v: View) {
     // 조금이라도 화면에 보이는지 (스크롤로 반쯤 가려진 줄은 유리 그대로, 숨겨 둔 칸은 0)
     val shown = v.isAttachedToWindow && v.getGlobalVisibleRect(visRect) && visRect.width() > 0 && visRect.height() > 0
     watchScroll(v)
-    val base = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden
+    // 화면 폭만 한 위, 아래 막대 (채널 이름 머리줄, 아래 안내 막대) 는 모서리가 각져도 유리
+    val dm = v.resources.displayMetrics
+    var bar = false
+    if (!anyR && v.width >= dm.widthPixels * 0.95f && v.height in dp(v, 36f).toInt()..dp(v, 140f).toInt() && v.isAttachedToWindow) {
+        v.getLocationOnScreen(barLoc)
+        bar = barLoc[1] < dm.heightPixels * 0.2f || barLoc[1] + v.height > dm.heightPixels * 0.8f
+    }
+    val base = glassOn && modelOn && (Color.alpha(m.color) >= 8 || m.border) && (anyR || (bar && Color.alpha(m.color) >= 30)) && !small && !leaf && !hidden
     // 유리 그림 칸이 칸 안에 그려져서 움직임은 그대로 따라간다 (움직여도 유리)
     // 회전한 칸은 뒤 화면 효과가 엉뚱한 모양으로 잘려 나와서 유리를 달지 않는다
     val rotated = v.rotation != 0f || v.rotationX != 0f || v.rotationY != 0f
-    val want = base && shown && !rotated && (nodeBackdropMethod != null || (!moved && !ancMoved))
+    // 유리 안의 유리는 만들지 않는다: 이미 유리인 칸이나 유리 시트 안에 있으면 뒤 화면 효과 없이 원래 색을 옅게만
+    var inGlass = false
+    var q = v.parent as? View
+    var qn = 0
+    while (!inGlass && q != null && qn++ < 24) {
+        if (models[q]?.on == true || q in sheetPanes) inGlass = true
+        q = q.parent as? View
+    }
+    val nest = base && shown && !rotated && inGlass
+    if (nest != m.nested) {
+        m.nested = nest
+        if (nest) realBg(v, Color.argb((Color.alpha(m.color) * 0.3f).toInt(), Color.red(m.color), Color.green(m.color), Color.blue(m.color)))
+        else if (!m.on) realBg(v, m.color)
+    }
+    val want = base && shown && !rotated && !inGlass && (nodeBackdropMethod != null || (!moved && !ancMoved))
     if (v.foreground is RimDrawable) v.foreground = null
     if (want == m.on) return
     m.on = want
     if (want) {
         modelCount++
         realBg(v, Color.TRANSPARENT)
-    } else {
+    } else if (!m.nested) {
         realBg(v, m.color)
     }
     m.push()
+    // 이 칸이 유리가 되거나 풀리면, 안에 든 칸들도 다시 본다 (유리 안의 유리 막기)
+    if (v is ViewGroup) redecideInside(v, 0)
+}
+
+private fun redecideInside(g: ViewGroup, depth: Int) {
+    if (depth > 14) return
+    for (i in 0 until g.childCount) {
+        val c = g.getChildAt(i)
+        if (models.containsKey(c)) decide(c)
+        if (c is ViewGroup && models[c]?.on != true) redecideInside(c, depth + 1)
+    }
 }
 
 private val visRect = android.graphics.Rect()
+private val barLoc = IntArray(2)
+/** 유리 시트의 판 (이 안의 칸은 유리 안에 든 것) */
+private val sheetPanes: MutableSet<View> = Collections.newSetFromMap(WeakHashMap())
 
 /**
  * 유리에 남기는 원래 색의 진하기. 선명한 색 (빨간 신규 알약, 고른 채널, 파란 버튼) 은 옅게 해서 뒤가 비치게,
@@ -782,7 +828,7 @@ private fun tintStrength(c: Int, o: Optics, big: Boolean = false): Float {
     if (big) return 0.2f + o.alpha * 0.4f
     val hsv = FloatArray(3)
     Color.colorToHSV(c, hsv)
-    return 0.26f + 0.36f * (1f - hsv[1]) + o.alpha * 0.4f
+    return 0.22f + 0.18f * (1f - hsv[1]) + o.alpha * 0.4f
 }
 private val scrollRoots = WeakHashMap<View, Runnable>()
 
@@ -892,6 +938,9 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
             if (m.on) {
                 param.args[1] = Color.TRANSPARENT
                 if (was) m.push()
+            } else if (m.nested) {
+                val c = m.color
+                param.args[1] = Color.argb((Color.alpha(c) * 0.3f).toInt(), Color.red(c), Color.green(c), Color.blue(c))
             }
         }
     })
@@ -983,6 +1032,19 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
             })
         }
     } catch (_: Throwable) {}
+    for (mth in rvm.declaredMethods) {
+        if (mth.name != "setBorderColor" || mth.parameterTypes.size != 3) continue
+        out += XposedBridge.hookMethod(mth, object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val v = param.args[0] as? View ?: return
+                val i = param.args[1] as? Int ?: return
+                if (i > 4) return
+                val m = models.getOrPut(v) { ModelGlass(v) }
+                m.borderColor = (param.args[2] as? Number)?.toInt()
+                if (m.on) m.push()
+            }
+        })
+    }
     for (mth in rvm.declaredMethods) {
         if (mth.name != "setBorderWidth" || mth.parameterTypes.size != 3) continue
         out += XposedBridge.hookMethod(mth, object : XC_MethodHook() {
@@ -1102,6 +1164,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
             sh.setFloatUniform("tint", Color.red(tint) / 255f, Color.green(tint) / 255f, Color.blue(tint) / 255f, a.coerceIn(0f, 0.85f))
         } else sh.setFloatUniform("tint", 16f / 255f, 18f / 255f, 24f / 255f, o.alpha)
         sh.setFloatUniform("touch", x, y, press)
+        sh.setFloatUniform("rim", 0f, 0f, 0f, 0f)
         val cm = ColorMatrix().apply { setSaturation(o.saturation) }
         val bb = o.brightness
         cm.postConcat(ColorMatrix(floatArrayOf(bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
@@ -1236,6 +1299,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
                 sh.setFloatUniform("tint", 16f / 255f, 18f / 255f, 24f / 255f, o.alpha)
             }
             sh.setFloatUniform("touch", tx - rect.left, ty - rect.top, press)
+            sh.setFloatUniform("rim", 0f, 0f, 0f, 0f)
             shaderPaint.shader = sh
             val ly = layer
             val outer = canvas
@@ -1343,6 +1407,7 @@ private fun install(v: View, d: GlassDrawable, sheet: Boolean) {
         glassViews.add(v)
         if (sheet) sheetGlass.add(v)
     }
+    if (sheet) v.post { try { sheetPanes.add(paneOf(v)) } catch (_: Throwable) {} }
     ensureController(v)
     val hook = { root: View -> ensureController(root) }
     if (v.isAttachedToWindow) hook(v.rootView)
