@@ -705,14 +705,15 @@ private fun decide(v: View) {
     // 자식이 없는 색 칸은 버튼이 아니라 그림 위에 덮는 막 (아바타 테두리, 반짝이 자리 등): 유리로 하면 아래 그림이 흐려진다
     val leaf = v is ViewGroup && v.childCount == 0 && !m.border
     // 안 보이게 해 둔 칸 (투명도 0) 은 유리도 안 보여야 한다
-    var hidden = m.opacity < 0.05f
+    var hidden = m.opacity < 0.05f || v.alpha < 0.05f
     var p = v.parent as? View
     var n = 0
     while (!hidden && p != null && n++ < 8) { if (p.alpha < 0.05f) hidden = true; p = p.parent as? View }
     // 10dp 아래 (상태 점 등) 만 뺀다
     val small = v.width > 0 && (v.width < dp(v, 10f) || v.height < dp(v, 10f))
     // 색이 칠해졌거나, 테두리만 있는 둥근 칸 (라디오 버튼 동그라미, 윤곽선 버튼)
-    val want = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden
+    val moved = v.translationX != 0f || v.translationY != 0f || v.scaleX != 1f || v.scaleY != 1f || v.rotation != 0f
+    val want = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden && !moved
     if (want == m.on) return
     m.on = want
     if (want) {
@@ -789,6 +790,24 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
     while (ok != null && opM == null) {
         opM = ok.declaredMethods.firstOrNull { it.name == "setOpacity" && it.parameterTypes.size == 2 && it.parameterTypes[1] == Float::class.javaPrimitiveType }
         ok = ok.superclass
+    }
+    // 움직임(이동, 크기, 회전)이 걸린 칸: 안드로이드의 뒤 화면 효과는 칸 자신의 움직임을 따라가지 않아서
+    // 유리가 원래 자리에 남는다 (빈 빨간 알약, 글자와 어긋난 말풍선). 움직임이 걸려 있는 동안은 유리를 끈다
+    val moveHook = object : XC_MethodHook() {
+        override fun afterHookedMethod(param: MethodHookParam) {
+            val v = param.args[0] as? View ?: return
+            val m = models[v] ?: return
+            decide(v)
+            if (m.on) m.push()
+        }
+    }
+    var tk: Class<*>? = rvm
+    while (tk != null) {
+        for (mth in tk.declaredMethods) {
+            if (mth.parameterTypes.size != 2 || mth.parameterTypes[0] != View::class.java) continue
+            if (mth.name in setOf("setTransform", "setTranslateX", "setTranslateY", "setScaleX", "setScaleY", "setRotation")) out += XposedBridge.hookMethod(mth, moveHook)
+        }
+        tk = tk.superclass
     }
     if (opM != null) out += XposedBridge.hookMethod(opM, object : XC_MethodHook() {
         override fun afterHookedMethod(param: MethodHookParam) {
