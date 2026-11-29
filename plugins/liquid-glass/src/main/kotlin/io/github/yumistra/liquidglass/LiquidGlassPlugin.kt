@@ -65,6 +65,7 @@ private const val GLASS_SHADER = """
 uniform shader bg;
 uniform float2 size;
 uniform float radius;
+uniform float4 radii;
 uniform float2 origin;
 uniform float inv;
 uniform float dens;
@@ -92,7 +93,10 @@ half4 main(float2 xy) {
     float2 h = max(size * 0.5, float2(1.0));
     float2 p = xy - h;
     float mh = max(min(h.x, h.y), 1.0);
-    float r = clamp(radius, 0.0, mh);
+    // 모서리마다 다른 둥글기 (radii: 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래). 음수면 radius 하나로
+    float rc = radius;
+    if (radii.x >= 0.0) rc = p.x < 0.0 ? (p.y < 0.0 ? radii.x : radii.w) : (p.y < 0.0 ? radii.y : radii.z);
+    float r = clamp(rc, 0.0, mh);
     float d = sdRR(p, h, r);
     if (d > 1.5) return half4(0.0);
     float mask = 1.0 - smoothstep(-1.0, 1.0, d);
@@ -151,6 +155,7 @@ private var nativeIdKey = 0
 /** 지금 손가락이 누르고 있는 유리 */
 private var held: WeakReference<View>? = null
 private var downX = 0f
+private var heldModel: WeakReference<View>? = null
 private var downY = 0f
 
 private fun dp(v: View, x: Float) = x * v.resources.displayMetrics.density
@@ -574,6 +579,173 @@ private fun readColor(bg: Drawable): Int? {
     } catch (_: Throwable) { null }
 }
 
+/**
+ * 모델 단계 유리: 리액트 네이티브가 칸에 배경색과 모서리 둥글기를 넣는 바로 그 함수(ReactViewManager)를 가로챈다.
+ * 둥글고 색이 있는 칸이면 배경색은 투명으로 바꿔 넣고, 그 색을 유리 색으로 써서 칸 자체에 실시간 유리를 단다.
+ * 화면을 훑거나 그림을 찍어 재지 않는다 (색, 둥글기, 크기가 바뀔 때만 다시 만든다).
+ * 디스코드 화면이든 플러그인이 만든 화면이든 리액트 네이티브 칸이면 다 해당된다
+ */
+private class ModelGlass(v: View) {
+    val view = WeakReference(v)
+    var color = 0
+    /** dp 값: 전체, 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래 (NaN 은 안 정함) */
+    val corner = floatArrayOf(Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN)
+    var on = false
+    var press = 0f
+    var tx = 0f
+    var ty = 0f
+    var held = false
+    var anim: android.animation.ValueAnimator? = null
+    private var key: String? = null
+    private val sh: android.graphics.RuntimeShader? = try { android.graphics.RuntimeShader(GLASS_SHADER) } catch (t: Throwable) { lastError = "shader: $t"; null }
+    val listener = View.OnLayoutChangeListener { x, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) { decide(x); push() } }
+
+    fun radiusPx(i: Int, v: View): Float {
+        val c = if (!corner[i].isNaN()) corner[i] else if (!corner[0].isNaN()) corner[0] else 0f
+        return dp(v, c)
+    }
+
+    fun push() {
+        val v = view.get() ?: return
+        if (!on) {
+            if (key != null) { setBackdrop(v, null); key = null }
+            return
+        }
+        val s = sh ?: return
+        val w = v.width.toFloat()
+        val h = v.height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val o = optics
+        val k = "${w.toInt()},${h.toInt()},$color,${(press * 40).toInt()},${(tx / 4).toInt()},${(ty / 4).toInt()},${System.identityHashCode(o)},${corner.joinToString()}"
+        if (k == key) return
+        key = k
+        val dens = v.resources.displayMetrics.density
+        s.setFloatUniform("size", w, h)
+        s.setFloatUniform("radius", radiusPx(0, v))
+        s.setFloatUniform("radii", radiusPx(1, v), radiusPx(2, v), radiusPx(3, v), radiusPx(4, v))
+        s.setFloatUniform("origin", 0f, 0f)
+        s.setFloatUniform("inv", 1f)
+        s.setFloatUniform("lim", 0.5f, 0.5f, w - 0.5f, h - 0.5f)
+        s.setFloatUniform("dens", dens)
+        s.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
+        s.setFloatUniform("surface", o.edgeStrength, o.frost)
+        val a = (Color.alpha(color) / 255f) * (0.55f + o.alpha)
+        s.setFloatUniform("tint", Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f, a.coerceIn(0f, 0.85f))
+        s.setFloatUniform("touch", tx, ty, press)
+        val cm = ColorMatrix().apply { setSaturation(o.saturation) }
+        val bb = o.brightness
+        cm.postConcat(ColorMatrix(floatArrayOf(bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
+        val br = Math.max(0.5f, o.blur * dens)
+        val inner = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm), RenderEffect.createBlurEffect(br, br, Shader.TileMode.CLAMP))
+        setBackdrop(v, RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(s, "bg"), inner))
+    }
+
+    fun touch(down: Boolean, x: Float, y: Float) {
+        held = down
+        tx = x
+        ty = y
+        anim?.cancel()
+        anim = android.animation.ValueAnimator.ofFloat(press, if (down) 1f else 0f).apply {
+            duration = if (down) 160 else 420
+            addUpdateListener { press = it.animatedValue as Float; push() }
+            start()
+        }
+    }
+
+    fun follow(x: Float, y: Float) {
+        tx = x
+        ty = y
+        push()
+    }
+}
+
+private val models = WeakHashMap<View, ModelGlass>()
+@Volatile private var modelOn = false
+@Volatile private var modelCount = 0
+private var setBgMethod: java.lang.reflect.Member? = null
+private var bgManager: Any? = null
+
+/** 이 칸을 유리로 할지 정하고, 바뀌면 실제 배경색을 맞춰 넣는다 */
+private fun decide(v: View) {
+    val m = models[v] ?: return
+    val anyR = m.corner.any { !it.isNaN() && it > 0f }
+    val small = v.width > 0 && (v.width < dp(v, 14f) || v.height < dp(v, 14f))
+    val want = glassOn && modelOn && Color.alpha(m.color) >= 30 && anyR && !small
+    if (want == m.on) return
+    m.on = want
+    if (want) {
+        modelCount++
+        v.addOnLayoutChangeListener(m.listener)
+        realBg(v, Color.TRANSPARENT)
+    } else {
+        realBg(v, m.color)
+    }
+    m.push()
+}
+
+/** 가로채지 않은 원래 배경색 넣기 */
+private fun realBg(v: View, c: Int) {
+    val mth = setBgMethod ?: return
+    val mgr = bgManager ?: return
+    try {
+        XposedBridge.invokeOriginalMethod(mth, mgr, arrayOf(v, c))
+    } catch (t: Throwable) {
+        lastError = "bg: $t"
+    }
+}
+
+private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
+    val rvm = Class.forName("com.facebook.react.views.view.ReactViewManager", false, cl)
+    var k: Class<*>? = rvm
+    var bgM: java.lang.reflect.Method? = null
+    while (k != null && bgM == null) {
+        bgM = k.declaredMethods.firstOrNull { it.name == "setBackgroundColor" && it.parameterTypes.size == 2 && it.parameterTypes[1] == Int::class.javaPrimitiveType }
+        k = k.superclass
+    }
+    val bg = bgM ?: throw NoSuchMethodException("setBackgroundColor")
+    setBgMethod = bg
+    out += XposedBridge.hookMethod(bg, object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            if (!rvm.isInstance(param.thisObject)) return
+            val v = param.args[0] as? View ?: return
+            bgManager = param.thisObject
+            val m = models.getOrPut(v) { ModelGlass(v) }
+            m.color = param.args[1] as Int
+            val was = m.on
+            decide(v)
+            if (m.on) {
+                param.args[1] = Color.TRANSPARENT
+                if (was) m.push()
+            }
+        }
+    })
+    for (mth in rvm.declaredMethods) {
+        if (mth.name != "setBorderRadius" || mth.parameterTypes.size != 3) continue
+        out += XposedBridge.hookMethod(mth, object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val v = param.args[0] as? View ?: return
+                val i = param.args[1] as? Int ?: return
+                if (i !in 0..4) return
+                val raw = param.args[2]
+                val f: Float = when (raw) {
+                    is Float -> raw
+                    null -> Float.NaN
+                    else -> try {
+                        val isNull = raw.javaClass.getMethod("isNull").invoke(raw) as Boolean
+                        if (isNull) Float.NaN else (raw.javaClass.getMethod("asDouble").invoke(raw) as Double).toFloat()
+                    } catch (_: Throwable) { Float.NaN }
+                }
+                val m = models.getOrPut(v) { ModelGlass(v) }
+                m.corner[i] = if (f.isNaN() || f < 0f) Float.NaN else f
+                bgManager = param.thisObject
+                decide(v)
+                if (m.on) m.push()
+            }
+        })
+    }
+    modelOn = true
+}
+
 /** 안드로이드의 숨은 View.setBackdropRenderEffect (뒤 화면에 효과). 있으면 실시간 유리 */
 private var backdropMethod: java.lang.reflect.Method? = null
 @Volatile private var realtime = false
@@ -639,6 +811,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
         val dens = t.resources.displayMetrics.density
         sh.setFloatUniform("size", w, h)
         sh.setFloatUniform("radius", r)
+        sh.setFloatUniform("radii", -1f, -1f, -1f, -1f)
         sh.setFloatUniform("origin", 0f, 0f)
         sh.setFloatUniform("inv", 1f)
         sh.setFloatUniform("lim", 0.5f, 0.5f, w - 0.5f, h - 0.5f)
@@ -767,6 +940,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
             sh.setInputShader("bg", bgShader)
             sh.setFloatUniform("size", bw, bh)
             sh.setFloatUniform("radius", rr[0])
+            sh.setFloatUniform("radii", -1f, -1f, -1f, -1f)
             val sp = shotPos
             val ox = sp?.get(0) ?: (loc[0] - rootLoc[0]).toFloat()
             val oy = sp?.get(1) ?: (loc[1] - rootLoc[1]).toFloat()
@@ -857,6 +1031,7 @@ private class GlassDrawable(view: View, private var radii: FloatArray, @Volatile
 /** nativeID 가 붙은 칸에 유리를 단다 */
 private fun attach(v: View, id: String) {
     if (id.startsWith("ogui-glass-probe")) {
+        if (modelOn) return
         probesSeen++
         probe(v, 0)
         return
@@ -1030,6 +1205,11 @@ val liquidGlassPlugin = plugin {
 
     start {
         try { findBackdrop() } catch (t: Throwable) { backdropNote = "detect: $t" }
+        if (realtime) try {
+            hookModel(classLoader, unhooks)
+        } catch (t: Throwable) {
+            lastError = "model: $t"
+        }
         try {
             // RN 은 nativeID 를 view.setTag(R.id.view_tag_native_id, 값) 으로 단다
             unhooks += XposedHelpers.findAndHookMethod(View::class.java, "setTag", Int::class.javaPrimitiveType, Any::class.java, object : XC_MethodHook() {
@@ -1066,6 +1246,27 @@ val liquidGlassPlugin = plugin {
                                 if (x < 0 || y < 0 || x > g.width || y > g.height) continue
                                 if (best == null || g.width * g.height < best.width * best.height) best = g
                             }
+                            // 모델 유리 (모든 둥근 칸) 중 손가락 아래 가장 작은 것
+                            var bestM: View? = null
+                            val ms = synchronized(models) { models.filter { it.value.on && it.key.isAttachedToWindow && it.key.rootView === root && it.key.isShown } }
+                            for ((mv, _) in ms) {
+                                mv.getLocationOnScreen(gl)
+                                val x = e.rawX - gl[0]
+                                val y = e.rawY - gl[1]
+                                if (x < 0 || y < 0 || x > mv.width || y > mv.height) continue
+                                if (bestM == null || mv.width * mv.height < bestM.width * bestM.height) bestM = mv
+                            }
+                            if (bestM != null && (best == null || bestM.width * bestM.height < best.width * best.height)) {
+                                val mv: View = bestM
+                                mv.getLocationOnScreen(gl)
+                                heldModel = WeakReference(mv)
+                                downX = e.rawX
+                                downY = e.rawY
+                                val x0 = e.rawX - gl[0]
+                                val y0 = e.rawY - gl[1]
+                                mv.postDelayed({ if (heldModel?.get() === mv) models[mv]?.touch(true, x0, y0) }, 90L)
+                                return
+                            }
                             val g = best ?: return
                             g.getLocationOnScreen(gl)
                             held = WeakReference(g)
@@ -1080,6 +1281,17 @@ val liquidGlassPlugin = plugin {
                             }, 90L)
                         }
                         android.view.MotionEvent.ACTION_MOVE -> {
+                            heldModel?.get()?.let { mv ->
+                                val m = models[mv] ?: return
+                                mv.getLocationOnScreen(gl)
+                                if (Math.hypot((e.rawX - downX).toDouble(), (e.rawY - downY).toDouble()) > android.view.ViewConfiguration.get(mv.context).scaledTouchSlop) {
+                                    heldModel = null
+                                    if (m.held) m.touch(false, e.rawX - gl[0], e.rawY - gl[1])
+                                    return
+                                }
+                                if (m.held) m.follow(e.rawX - gl[0], e.rawY - gl[1])
+                                return
+                            }
                             val g = held?.get() ?: return
                             g.getLocationOnScreen(gl)
                             val d = g.foreground as? GlassDrawable ?: return
@@ -1093,6 +1305,14 @@ val liquidGlassPlugin = plugin {
                             d.follow(e.rawX - gl[0], e.rawY - gl[1])
                         }
                         android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                            heldModel?.get()?.let { mv ->
+                                heldModel = null
+                                mv.getLocationOnScreen(gl)
+                                val m = models[mv] ?: return
+                                if (m.held) m.touch(false, e.rawX - gl[0], e.rawY - gl[1])
+                                else { m.touch(true, e.rawX - gl[0], e.rawY - gl[1]); mv.postDelayed({ m.touch(false, m.tx, m.ty) }, 120L) }
+                                return
+                            }
                             val g = held?.get() ?: return
                             held = null
                             g.getLocationOnScreen(gl)
@@ -1112,6 +1332,8 @@ val liquidGlassPlugin = plugin {
                 optics = MATERIALS[o.optString("material")] ?: MATERIALS.getValue("regular")
                 contentAlpha = when (o.optString("material")) { "clear" -> 0.12f; "frosted" -> 0.32f; else -> 0.2f }
                 synchronized(glassViews) { for (v in glassViews) v.post { v.invalidate() } }
+                val ms = synchronized(models) { models.keys.toList() }
+                for (v in ms) v.post { decide(v); models[v]?.push() }
                 true
             } catch (t: Throwable) {
                 lastError = "config: $t"
@@ -1126,7 +1348,9 @@ val liquidGlassPlugin = plugin {
                 .put("frames", frames)
                 .put("faded", faded)
                 .put("shots", shots)
-                .put("mode", backdropNote)
+                .put("mode", if (modelOn) "model" else backdropNote)
+                .put("model", modelOn)
+                .put("modelGlass", modelCount)
                 .put("buttons", buttonsFound)
                 .put("probes", probesSeen)
                 .put("probed", probesRun)
@@ -1150,6 +1374,9 @@ val liquidGlassPlugin = plugin {
         } catch (_: Throwable) {
         }
         controllers.clear()
+        modelOn = false
+        val ms = synchronized(models) { models.keys.toList() }
+        for (v in ms) v.post { decide(v) }
         synchronized(glassViews) {
             for (v in glassViews) (v.foreground as? GlassDrawable)?.let { d -> v.post { d.clearBackdrop(); v.foreground = null } }
             glassViews.clear()

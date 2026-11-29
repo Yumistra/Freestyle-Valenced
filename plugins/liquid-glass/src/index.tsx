@@ -134,7 +134,7 @@ function SettingsPage() {
             <TableRowGroup>
                 <TableSwitchRow label="Liquid glass" value={s.enabled} onValueChange={(v: boolean) => set({ enabled: v })} />
                 <TableSwitchRow label="Sheets (menus, profiles)" value={s.sheets} onValueChange={(v: boolean) => set({ sheets: v })} />
-                <TableSwitchRow label="Buttons" subLabel="Rounded buttons, emoji circles, icon buttons" value={s.buttons} onValueChange={(v: boolean) => set({ buttons: v })} />
+                <TableSwitchRow label="Buttons" subLabel="Every rounded surface: buttons, cards, inputs, plugin screens" value={s.buttons} onValueChange={(v: boolean) => set({ buttons: v })} />
             </TableRowGroup>
             {TableRadioGroup && TableRadioRow ? (
                 <TableRadioGroup title="Glass" value={s.material} onChange={(v: Material) => set({ material: v })}>
@@ -146,7 +146,7 @@ function SettingsPage() {
             <View style={{ gap: 4 }}>
                 <Text variant="heading-sm/bold">Test status</Text>
                 <Text variant="text-sm/medium" color="text-muted">
-                    {`Android ${st.sdk ?? '?'}, ${st.mode || 'snapshot'}, blur ${st.blur ? 'on' : 'off (Android 12+ needed)'}, ${st.views ?? 0} glass view(s), ${st.frames ?? 0} backdrop frame(s), ${st.faded ?? 0} background(s) see-through, ${st.buttons ?? 0} glass button(s)${st.surfaces ? `, surfaces: ${st.surfaces}` : ''}`}
+                    {`Android ${st.sdk ?? '?'}, ${st.mode || 'snapshot'}, blur ${st.blur ? 'on' : 'off (Android 12+ needed)'}, ${st.views ?? 0} glass view(s), ${st.frames ?? 0} backdrop frame(s), ${st.faded ?? 0} background(s) see-through, ${st.model ? `${st.modelGlass ?? 0} glass surface(s)` : `${st.buttons ?? 0} glass button(s)`}${st.surfaces ? `, surfaces: ${st.surfaces}` : ''}`}
                 </Text>
                 {Button ? (
                     <Button
@@ -171,7 +171,18 @@ export default plugin({
     start({ cleanup, jsonStorage }: any) {
         storage = jsonStorage
         patchSheets(cleanup)
-        patchButtons(cleanup)
+        // 네이티브가 모델 단계(리액트 네이티브가 배경색을 넣는 곳)에서 유리를 만들면 버튼마다 표시 칸을 넣을 필요가 없다
+        let stopped = false
+        cleanup(() => {
+            stopped = true
+        })
+        native('status')
+            .then(r => {
+                const st = typeof r === 'string' ? JSON.parse(r) : (r ?? {})
+                if (!stopped && !st.model) patchButtons(cleanup)
+                if (st.model) patchState = 'model (native)'
+            })
+            .catch(() => !stopped && patchButtons(cleanup))
         sendConfig()
         const again = [1500, 5000].map(ms => setTimeout(sendConfig, ms))
         cleanup(() => again.forEach(clearTimeout))
