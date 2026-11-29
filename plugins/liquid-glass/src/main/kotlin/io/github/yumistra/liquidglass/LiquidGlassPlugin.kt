@@ -424,6 +424,10 @@ private class Controller(root: View) : ViewTreeObserver.OnPreDrawListener {
                 val c = readColor(bg)
                 if (c != null && c != d.lastColor) {
                     d.lastColor = c
+                    // 색이 바뀔 때 디스코드가 바깥 배경은 그대로 두고 안쪽 그림만 새로 끼운다.
+                    // 새로 끼운 안쪽은 불투명해서 다시 투명하게 해야 한다 (안 하면 다음에 누를 때까지 원래 색이 그대로 보인다)
+                    fade(bg, 0f)
+                    t.invalidate()
                     if (Color.alpha(c) < 40) { if (!d.off) { d.off = true; d.clearBackdrop(); d.invalidateSelf() } }
                     else { d.tint = c; d.off = false; d.invalidateSelf() }
                 }
