@@ -591,6 +591,8 @@ private class ModelGlass(v: View) {
     /** dp 값: 전체, 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래 (NaN 은 안 정함) */
     val corner = floatArrayOf(Float.NaN, Float.NaN, Float.NaN, Float.NaN, Float.NaN)
     var on = false
+    var border = false
+    val borderW = FloatArray(5)
     var press = 0f
     var tx = 0f
     var ty = 0f
@@ -669,8 +671,10 @@ private var bgManager: Any? = null
 private fun decide(v: View) {
     val m = models[v] ?: return
     val anyR = m.corner.any { !it.isNaN() && it > 0f }
-    val small = v.width > 0 && (v.width < dp(v, 14f) || v.height < dp(v, 14f))
-    val want = glassOn && modelOn && Color.alpha(m.color) >= 30 && anyR && !small
+    // 10dp 아래 (상태 점 등) 만 뺀다
+    val small = v.width > 0 && (v.width < dp(v, 10f) || v.height < dp(v, 10f))
+    // 색이 칠해졌거나, 테두리만 있는 둥근 칸 (라디오 버튼 동그라미, 윤곽선 버튼)
+    val want = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small
     if (want == m.on) return
     m.on = want
     if (want) {
@@ -737,6 +741,23 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
                 }
                 val m = models.getOrPut(v) { ModelGlass(v) }
                 m.corner[i] = if (f.isNaN() || f < 0f) Float.NaN else f
+                bgManager = param.thisObject
+                decide(v)
+                if (m.on) m.push()
+            }
+        })
+    }
+    for (mth in rvm.declaredMethods) {
+        if (mth.name != "setBorderWidth" || mth.parameterTypes.size != 3) continue
+        out += XposedBridge.hookMethod(mth, object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val v = param.args[0] as? View ?: return
+                val i = param.args[1] as? Int ?: return
+                if (i !in 0..4) return
+                val f = (param.args[2] as? Float) ?: return
+                val m = models.getOrPut(v) { ModelGlass(v) }
+                m.borderW[i] = if (f.isNaN()) 0f else f
+                m.border = m.borderW.any { it > 0f }
                 bgManager = param.thisObject
                 decide(v)
                 if (m.on) m.push()
