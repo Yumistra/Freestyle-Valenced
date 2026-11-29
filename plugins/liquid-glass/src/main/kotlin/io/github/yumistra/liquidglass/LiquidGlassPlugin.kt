@@ -638,7 +638,8 @@ private class ModelGlass(v: View) {
         s.setFloatUniform("dens", dens)
         s.setFloatUniform("optics", o.thickness, o.ior, o.dispersion, 0f)
         s.setFloatUniform("surface", o.edgeStrength, o.frost)
-        val a = (Color.alpha(color) / 255f) * tintStrength(color, o)
+        val dm = v.resources.displayMetrics
+        val a = (Color.alpha(color) / 255f) * tintStrength(color, o, w * h > dm.widthPixels * dm.heightPixels * 0.12f)
         s.setFloatUniform("tint", Color.red(color) / 255f, Color.green(color) / 255f, Color.blue(color) / 255f, a.coerceIn(0f, 0.85f))
         s.setFloatUniform("touch", tx, ty, press)
         val cm = ColorMatrix().apply { setSaturation(o.saturation) }
@@ -776,7 +777,9 @@ private val visRect = android.graphics.Rect()
  * 유리에 남기는 원래 색의 진하기. 선명한 색 (빨간 신규 알약, 고른 채널, 파란 버튼) 은 옅게 해서 뒤가 비치게,
  * 회색 바탕 (꺼진 스위치 등) 은 진하게 남겨 모양이 사라지지 않게
  */
-private fun tintStrength(c: Int, o: Optics): Float {
+private fun tintStrength(c: Int, o: Optics, big: Boolean = false): Float {
+    // 큰 판 (이모지 고르는 창, 시트 바탕, 큰 카드) 은 색을 옅게 해서 뒤가 보이게. 작은 회색 칸만 진하게
+    if (big) return 0.2f + o.alpha * 0.4f
     val hsv = FloatArray(3)
     Color.colorToHSV(c, hsv)
     return 0.26f + 0.36f * (1f - hsv[1]) + o.alpha * 0.4f
