@@ -617,7 +617,7 @@ private class ModelGlass(v: View) {
     fun push() {
         val v = view.get() ?: return
         if (!on) {
-            if (key != null) { setBackdrop(v, null); key = null }
+            if (key != null) { nodeBackdrop(null); key = null; v.invalidate() }
             return
         }
         val s = sh ?: return
@@ -646,7 +646,36 @@ private class ModelGlass(v: View) {
         cm.postConcat(ColorMatrix(floatArrayOf(bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, bb, 0f, 0f, 0f, 0f, 0f, 1f, 0f)))
         val br = Math.max(0.5f, o.blur * dens)
         val inner = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm), RenderEffect.createBlurEffect(br, br, Shader.TileMode.CLAMP))
-        setBackdrop(v, RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(s, "bg"), inner))
+        val first = !hasFx
+        node.setPosition(0, 0, w.toInt(), h.toInt())
+        if (first || recW != w.toInt() || recH != h.toInt()) {
+            // 비어 있지 않게 투명한 사각형 하나 (빈 칸은 그리지 않고 건너뛸 수 있다)
+            val c = node.beginRecording(w.toInt(), h.toInt())
+            c.drawColor(Color.TRANSPARENT)
+            node.endRecording()
+            recW = w.toInt()
+            recH = h.toInt()
+        }
+        nodeBackdrop(RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(s, "bg"), inner))
+        // 칸의 그림 목록에 이 유리 칸을 넣으려면 한 번 다시 그려야 한다 (효과만 바뀔 때는 필요 없다)
+        if (first) v.invalidate()
+    }
+
+    /**
+     * 유리는 칸 자신이 아니라 칸 안에 그리는 작은 그림 칸(RenderNode)에 단다. 칸 자신에 달면 칸이 움직일 때(이동, 크기)
+     * 유리가 원래 자리에 남지만, 안에 그린 그림 칸은 칸의 움직임을 그대로 따라간다
+     */
+    val node = RenderNode("ogui-model")
+    private var recW = -1
+    private var recH = -1
+    var hasFx = false
+    fun nodeBackdrop(e: RenderEffect?) {
+        hasFx = e != null
+        try {
+            nodeBackdropMethod?.invoke(node, e)
+        } catch (t: Throwable) {
+            lastError = "node backdrop: $t"
+        }
     }
 
     fun touch(down: Boolean, x: Float, y: Float) {
@@ -721,12 +750,9 @@ private fun decide(v: View) {
     val shown = v.isAttachedToWindow && v.getGlobalVisibleRect(visRect) && visRect.width() > 0 && visRect.height() > 0
     watchScroll(v)
     val base = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden
-    val want = base && !moved && !ancMoved && shown
-    // 움직이는 칸은 원래 색 그대로 두고 유리 테두리와 윗면 반사만 얹는다 (유리 느낌은 남게)
-    val rim = base && !want && (moved || ancMoved) && Color.alpha(m.color) >= 30
-    if (rim != (v.foreground is RimDrawable)) {
-        if (rim) v.foreground = RimDrawable(v, m) else if (v.foreground is RimDrawable) v.foreground = null
-    }
+    // 유리 그림 칸이 칸 안에 그려져서 움직임은 그대로 따라간다 (움직여도 유리)
+    val want = base && shown && (nodeBackdropMethod != null || (!moved && !ancMoved))
+    if (v.foreground is RimDrawable) v.foreground = null
     if (want == m.on) return
     m.on = want
     if (want) {
@@ -955,11 +981,28 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
             }
         })
     }
+    // 칸의 자식들을 그리기 직전에 유리 그림 칸을 그린다 (배경 위, 글자, 아이콘 아래)
+    out += XposedHelpers.findAndHookMethod(ViewGroup::class.java, "dispatchDraw", Canvas::class.java, object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            if (!modelOn) return
+            val m = models[param.thisObject as View] ?: return
+            if (!m.on || !m.hasFx) return
+            val c = param.args[0] as Canvas
+            if (!c.isHardwareAccelerated) return
+            val v = param.thisObject as View
+            val sc = c.save()
+            // 스크롤된 칸이면 그 만큼 되돌려 칸 자리에 맞춘다
+            c.translate(v.scrollX.toFloat(), v.scrollY.toFloat())
+            c.drawRenderNode(m.node)
+            c.restoreToCount(sc)
+        }
+    })
     modelOn = true
 }
 
 /** 안드로이드의 숨은 View.setBackdropRenderEffect (뒤 화면에 효과). 있으면 실시간 유리 */
 private var backdropMethod: java.lang.reflect.Method? = null
+private var nodeBackdropMethod: java.lang.reflect.Method? = null
 @Volatile private var realtime = false
 @Volatile private var backdropNote = ""
 
@@ -980,6 +1023,11 @@ private fun findBackdrop() {
         } catch (t2: Throwable) {
             backdropNote = "hidden API blocked: ${t.javaClass.simpleName}"
         }
+    }
+    try {
+        nodeBackdropMethod = RenderNode::class.java.getDeclaredMethod("setBackdropRenderEffect", RenderEffect::class.java).apply { isAccessible = true }
+    } catch (t: Throwable) {
+        backdropNote = "node backdrop missing: ${t.javaClass.simpleName}"
     }
     realtime = backdropMethod != null
     if (realtime) backdropNote = "realtime"
