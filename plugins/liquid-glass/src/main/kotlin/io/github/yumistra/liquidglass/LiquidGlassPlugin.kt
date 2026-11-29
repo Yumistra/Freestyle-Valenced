@@ -717,7 +717,9 @@ private fun decide(v: View) {
     // 조상 중 움직이는 중인 칸 (미끄러져 들어오는 카드, 넘기는 미리보기 등) 이 있거나, 화면에 다 보이지 않는 칸
     // (부모가 잘라 숨긴 칸, 화면 밖에 둔 칸) 은 유리를 달지 않는다: 뒤 화면 효과는 자르기와 움직임을 따르지 않아 엉뚱한 곳에 빈 유리가 생긴다
     val ancMoved = false
-    val shown = v.isAttachedToWindow && v.getGlobalVisibleRect(visRect) && visRect.width().toLong() * visRect.height() >= v.width.toLong() * v.height * 9 / 10
+    // 조금이라도 화면에 보이는지 (스크롤로 반쯤 가려진 줄은 유리 그대로, 숨겨 둔 칸은 0)
+    val shown = v.isAttachedToWindow && v.getGlobalVisibleRect(visRect) && visRect.width() > 0 && visRect.height() > 0
+    watchScroll(v)
     val base = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden
     val want = base && !moved && !ancMoved && shown
     // 움직이는 칸은 원래 색 그대로 두고 유리 테두리와 윗면 반사만 얹는다 (유리 느낌은 남게)
@@ -737,6 +739,26 @@ private fun decide(v: View) {
 }
 
 private val visRect = android.graphics.Rect()
+private val scrollRoots = WeakHashMap<View, Runnable>()
+
+/** 화면 밖에 있다가 스크롤로 들어온 칸: 스크롤이 멈추면 (0.12초) 그 창의 칸들을 다시 본다 */
+private fun watchScroll(v: View) {
+    if (!v.isAttachedToWindow) return
+    val root = v.rootView
+    if (scrollRoots.containsKey(root)) return
+    val ref = WeakReference(root)
+    val run = Runnable {
+        val r = ref.get() ?: return@Runnable
+        val all = synchronized(models) { models.keys.filter { it.isAttachedToWindow && it.rootView === r } }
+        for (c in all) { val m = models[c] ?: continue; val was = m.on; decide(c); if (m.on && !was) m.push() }
+    }
+    scrollRoots[root] = run
+    root.viewTreeObserver.addOnScrollChangedListener {
+        val r = ref.get() ?: return@addOnScrollChangedListener
+        r.removeCallbacks(run)
+        r.postDelayed(run, 120)
+    }
+}
 
 private fun isMoved(v: View) = v.translationX != 0f || v.translationY != 0f || v.scaleX != 1f || v.scaleY != 1f || v.rotation != 0f
 
