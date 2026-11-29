@@ -669,6 +669,7 @@ private class ModelGlass(v: View) {
 }
 
 private val models = WeakHashMap<View, ModelGlass>()
+private val settleRuns = WeakHashMap<View, Runnable>()
 private val gradients = WeakHashMap<View, Boolean>()
 private val gradientFaded = WeakHashMap<View, Float>()
 
@@ -712,8 +713,18 @@ private fun decide(v: View) {
     // 10dp 아래 (상태 점 등) 만 뺀다
     val small = v.width > 0 && (v.width < dp(v, 10f) || v.height < dp(v, 10f))
     // 색이 칠해졌거나, 테두리만 있는 둥근 칸 (라디오 버튼 동그라미, 윤곽선 버튼)
-    val moved = v.translationX != 0f || v.translationY != 0f || v.scaleX != 1f || v.scaleY != 1f || v.rotation != 0f
-    val want = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden && !moved
+    val moved = isMoved(v)
+    // 조상 중 움직이는 중인 칸 (미끄러져 들어오는 카드, 넘기는 미리보기 등) 이 있거나, 화면에 다 보이지 않는 칸
+    // (부모가 잘라 숨긴 칸, 화면 밖에 둔 칸) 은 유리를 달지 않는다: 뒤 화면 효과는 자르기와 움직임을 따르지 않아 엉뚱한 곳에 빈 유리가 생긴다
+    val ancMoved = false
+    val shown = v.isAttachedToWindow && v.getGlobalVisibleRect(visRect) && visRect.width().toLong() * visRect.height() >= v.width.toLong() * v.height * 9 / 10
+    val base = glassOn && modelOn && (Color.alpha(m.color) >= 30 || m.border) && anyR && !small && !leaf && !hidden
+    val want = base && !moved && !ancMoved && shown
+    // 움직이는 칸은 원래 색 그대로 두고 유리 테두리와 윗면 반사만 얹는다 (유리 느낌은 남게)
+    val rim = base && !want && (moved || ancMoved) && Color.alpha(m.color) >= 30
+    if (rim != (v.foreground is RimDrawable)) {
+        if (rim) v.foreground = RimDrawable(v, m) else if (v.foreground is RimDrawable) v.foreground = null
+    }
     if (want == m.on) return
     m.on = want
     if (want) {
@@ -723,6 +734,62 @@ private fun decide(v: View) {
         realBg(v, m.color)
     }
     m.push()
+}
+
+private val visRect = android.graphics.Rect()
+
+private fun isMoved(v: View) = v.translationX != 0f || v.translationY != 0f || v.scaleX != 1f || v.scaleY != 1f || v.rotation != 0f
+
+/** 움직이는 칸에 얹는 유리 테두리, 윗면 반사 (뒤 화면 효과 없이) */
+private class RimDrawable(view: View, private val m: ModelGlass) : Drawable() {
+    private val v = WeakReference(view)
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private val r = RectF()
+    override fun draw(canvas: Canvas) {
+        val view = v.get() ?: return
+        val b = bounds
+        if (b.width() <= 0) return
+        val rr = FloatArray(8) { i -> Math.min(m.radiusPx(i / 2 + 1, view), Math.min(b.width(), b.height()) / 2f) }
+        r.set(b)
+        path.reset()
+        path.addRoundRect(r, rr, Path.Direction.CW)
+        canvas.save()
+        canvas.clipPath(path)
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(0f, r.top, 0f, r.top + r.height() * 0.6f, Color.argb(46, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP)
+        canvas.drawRect(r, p)
+        canvas.restore()
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(view, 1f)
+        p.shader = LinearGradient(r.left, r.top, r.left + r.width() * 0.6f, r.top + r.height(),
+            intArrayOf(Color.argb(170, 255, 255, 255), Color.argb(40, 255, 255, 255), Color.argb(70, 255, 255, 255)), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        val ins = p.strokeWidth / 2
+        r.inset(ins, ins)
+        path.reset()
+        path.addRoundRect(r, rr, Path.Direction.CW)
+        canvas.drawPath(path, p)
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** 테스트 로그용: 화면에 보이는 유리 칸 목록 */
+private fun glassList(): String {
+    val sb = StringBuilder()
+    val ms = synchronized(models) { models.entries.toList() }
+    val loc = IntArray(2)
+    for ((v, m) in ms) {
+        if (sb.length > 5000) break
+        if (!v.isAttachedToWindow || !v.isShown || Color.alpha(m.color) < 30) continue
+        v.getLocationOnScreen(loc)
+        val kids = if (v is ViewGroup) (0 until Math.min(v.childCount, 4)).joinToString("/") { v.getChildAt(it).javaClass.simpleName } else ""
+        sb.append(if (m.on) "G " else if (v.foreground is RimDrawable) "R " else "- ")
+            .append("${v.width}x${v.height}@${loc[0]},${loc[1]} c=${Integer.toHexString(m.color)} a=${"%.2f".format(v.alpha)} t=${v.translationX.toInt()},${v.translationY.toInt()} kids=$kids\n")
+    }
+    return sb.toString()
 }
 
 /** 가로채지 않은 원래 배경색 넣기 */
@@ -796,9 +863,26 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
     val moveHook = object : XC_MethodHook() {
         override fun afterHookedMethod(param: MethodHookParam) {
             val v = param.args[0] as? View ?: return
-            val m = models[v] ?: return
-            decide(v)
-            if (m.on) m.push()
+            models[v]?.let { m -> decide(v); if (m.on) m.push() }
+            // 이 칸 안의 유리 칸들은 움직임이 멈춘 뒤 (0.15초 동안 안 바뀌면) 다시 본다: 화면 밖에서 미끄러져 들어온 칸이 보이게 됐을 수 있다
+            val run = settleRuns.getOrPut(v) {
+                val ref = WeakReference(v)
+                Runnable {
+                    val host = ref.get() ?: return@Runnable
+                    val all = synchronized(models) { models.keys.toList() }
+                    for (c in all) {
+                        if (c === host) continue
+                        var a = c.parent as? View
+                        var k = 0
+                        while (a != null && k++ < 16) {
+                            if (a === host) { decide(c); models[c]?.let { if (it.on) it.push() }; break }
+                            a = a.parent as? View
+                        }
+                    }
+                }
+            }
+            v.removeCallbacks(run)
+            v.postDelayed(run, 150)
         }
     }
     var tk: Class<*>? = rvm
@@ -1458,6 +1542,7 @@ val liquidGlassPlugin = plugin {
                 .put("mode", if (modelOn) "model" else backdropNote)
                 .put("model", modelOn)
                 .put("modelGlass", modelCount)
+                .put("glass", try { glassList() } catch (t: Throwable) { "list: $t" })
                 .put("buttons", buttonsFound)
                 .put("probes", probesSeen)
                 .put("probed", probesRun)
