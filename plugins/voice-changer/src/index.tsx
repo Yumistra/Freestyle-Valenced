@@ -4,6 +4,8 @@ import { Design } from '@valenced/discord/design'
 import { callNativeMethod } from '@valenced/modules/native'
 import { getModuleWithImportedPath, lookupModuleWithImportedPath, waitForModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { instead } from '@valenced/patcher'
+import { getModules, lookupModule } from '@valenced/modules/finders'
+import { withProps } from '@valenced/modules/finders/filters'
 import { Children, cloneElement, createElement, isValidElement, useEffect, useState } from 'react'
 import { ScrollView, View } from 'react-native'
 import { Dial, DialButton } from './dial'
@@ -108,7 +110,7 @@ function CallDial() {
 }
 
 /** 통화 화면 버튼 자리 진단 (테스트 로그에 같이 복사) */
-const barDiag: any = { barFound: false, drawerFound: false, bar: false, drawer: false, barRenders: 0, drawerRenders: 0, injected: 0, lastShape: '' }
+const barDiag: any = { err: [] as string[], barFound: false, drawerFound: false, bar: false, drawer: false, barRenders: 0, drawerRenders: 0, injected: 0, lastShape: '' }
 const FOCUSED = 'modules/video_calls/native/components/FocusedControlsBottomControls.tsx'
 const wrapped = new WeakMap<any, any>()
 /** 아래 버튼 줄 요소의 컴포넌트를 감싸서, 그린 결과에 다이얼 버튼을 넣는다 */
@@ -162,13 +164,35 @@ function patchDrawer(cleanup: (...f: Array<() => void>) => void) {
         )
     }
     // 이미 읽힌 파일이면 바로, 아직이면 (통화 화면은 처음 들어갈 때 읽힌다) 읽힐 때
+    // 경로로 못 찾는 판도 있어서, 이 파일만 내보내는 이름으로도 찾는다
+    try {
+        const byProps = (lookupModule(withProps('FocusedControlsBottomDrawer') as any) as any)?.[0]
+        if (byProps) {
+            barDiag.drawerFound = 'props'
+            whenReady(byProps, 'default', patch)
+        }
+    } catch (e) {
+        barDiag.err.push(`lookup drawerFound: ${e}`)
+    }
+    try {
+        keep(
+            getModules(withProps('FocusedControlsBottomDrawer') as any, (x: any) => {
+                barDiag.drawerFound = 'props-later'
+                whenReady(x, 'default', patch)
+            }),
+        )
+    } catch (e) {
+        barDiag.err.push(`getModules drawerFound: ${e}`)
+    }
     try {
         const now = (lookupModuleWithImportedPath(FOCUSED) as any)?.[0]
         if (now) {
             barDiag.drawerFound = 'lookup'
             whenReady(now, 'default', patch)
         }
-    } catch {}
+    } catch (e) {
+        barDiag.err.push(String(e))
+    }
     try {
         keep(
             waitForModuleWithImportedPath(FOCUSED, (x: any) => {
@@ -176,7 +200,9 @@ function patchDrawer(cleanup: (...f: Array<() => void>) => void) {
                 whenReady(x, 'default', patch)
             }) as any,
         )
-    } catch {}
+    } catch (e) {
+        barDiag.err.push(String(e))
+    }
     try {
         keep(
             getModuleWithImportedPath(FOCUSED, (m: any) => {
@@ -185,7 +211,9 @@ function patchDrawer(cleanup: (...f: Array<() => void>) => void) {
                 whenReady(m, 'default', patch)
             }) as any,
         )
-    } catch {}
+    } catch (e) {
+        barDiag.err.push(String(e))
+    }
 }
 
 /**
@@ -261,13 +289,35 @@ function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
         )
     }
     // 이미 읽힌 파일이면 바로, 아직이면 (통화 화면은 처음 들어갈 때 읽힌다) 읽힐 때
+    // 경로로 못 찾는 판도 있어서, 이 파일만 내보내는 이름으로도 찾는다
+    try {
+        const byProps = (lookupModule(withProps('useActionBarPrimaryButtons', 'ActionBarSecondButton') as any) as any)?.[0]
+        if (byProps) {
+            barDiag.barFound = 'props'
+            whenReady(byProps, 'default', patch)
+        }
+    } catch (e) {
+        barDiag.err.push(`lookup barFound: ${e}`)
+    }
+    try {
+        keep(
+            getModules(withProps('useActionBarPrimaryButtons', 'ActionBarSecondButton') as any, (x: any) => {
+                barDiag.barFound = 'props-later'
+                whenReady(x, 'default', patch)
+            }),
+        )
+    } catch (e) {
+        barDiag.err.push(`getModules barFound: ${e}`)
+    }
     try {
         const now = (lookupModuleWithImportedPath(ACTION_BAR) as any)?.[0]
         if (now) {
             barDiag.barFound = 'lookup'
             whenReady(now, 'default', patch)
         }
-    } catch {}
+    } catch (e) {
+        barDiag.err.push(String(e))
+    }
     try {
         keep(
             waitForModuleWithImportedPath(ACTION_BAR, (x: any) => {
@@ -275,7 +325,9 @@ function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
                 whenReady(x, 'default', patch)
             }) as any,
         )
-    } catch {}
+    } catch (e) {
+        barDiag.err.push(String(e))
+    }
     try {
         keep(
             getModuleWithImportedPath(ACTION_BAR, (m: any) => {
@@ -284,7 +336,9 @@ function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
                 whenReady(m, 'default', patch)
             }) as any,
         )
-    } catch {}
+    } catch (e) {
+        barDiag.err.push(String(e))
+    }
 }
 
 export default plugin({
@@ -294,10 +348,14 @@ export default plugin({
         send()
         try {
             patchCallBar(cleanup)
-        } catch {}
+        } catch (e) {
+            barDiag.err.push(String(e))
+        }
         try {
             patchDrawer(cleanup)
-        } catch {}
+        } catch (e) {
+            barDiag.err.push(String(e))
+        }
         // 저장된 설정을 읽어 오는 데 시간이 걸릴 수 있어서 조금 뒤에 한 번 더
         const again = [1500, 5000].map(ms => setTimeout(send, ms))
         cleanup(() => { keepers.splice(0).forEach(f => { try { f() } catch {} }) }, () => again.forEach(clearTimeout), () => native('set', ['off']).catch(() => {}))
