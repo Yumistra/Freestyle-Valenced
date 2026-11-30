@@ -715,6 +715,18 @@ private class ModelGlass(v: View) {
 }
 
 private val models = WeakHashMap<View, ModelGlass>()
+
+/** 유리 칸 목록 복사 (도는 중에 칸이 생기거나 사라지면 다시: 통화 화면처럼 칸이 자주 바뀌는 곳에서 로그가 깨지던 문제) */
+private fun modelEntries(): List<Map.Entry<View, ModelGlass>> {
+    repeat(6) {
+        try {
+            val out = ArrayList<Map.Entry<View, ModelGlass>>()
+            synchronized(models) { for (e in models.entries) { val k = e.key ?: continue; out.add(java.util.AbstractMap.SimpleEntry(k, e.value)) } }
+            return out
+        } catch (_: ConcurrentModificationException) {}
+    }
+    return emptyList()
+}
 private val settleRuns = WeakHashMap<View, Runnable>()
 private val gradients = WeakHashMap<View, Boolean>()
 private val gradientFaded = WeakHashMap<View, Float>()
@@ -896,7 +908,7 @@ private fun watchScroll(v: View) {
     val ref = WeakReference(root)
     val run = Runnable {
         val r = ref.get() ?: return@Runnable
-        val all = synchronized(models) { models.keys.filter { it.isAttachedToWindow && it.rootView === r } }
+        val all = modelEntries().map { it.key }.filter { it.isAttachedToWindow && it.rootView === r }
         for (c in all) { val m = models[c] ?: continue; val was = m.on; decide(c); if (m.on && !was) m.push() }
     }
     scrollRoots[root] = run
@@ -974,7 +986,7 @@ private fun startSnapshots() {
 /** 테스트 로그용: 화면에 보이는 유리 칸 목록 */
 private fun glassList(): String {
     val sb = StringBuilder()
-    val ms = synchronized(models) { models.entries.toList() }
+    val ms = modelEntries()
     val loc = IntArray(2)
     for ((v, m) in ms) {
         if (sb.length > 9000) break
@@ -1067,7 +1079,7 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
                 val ref = WeakReference(v)
                 Runnable {
                     val host = ref.get() ?: return@Runnable
-                    val all = synchronized(models) { models.keys.toList() }
+                    val all = modelEntries().map { it.key }
                     for (c in all) {
                         if (c === host) continue
                         var a = c.parent as? View
@@ -1681,7 +1693,7 @@ val liquidGlassPlugin = plugin {
                             }
                             // 모델 유리 (모든 둥근 칸) 중 손가락 아래 가장 작은 것
                             var bestM: View? = null
-                            val ms = synchronized(models) { models.filter { it.value.on && it.key.isAttachedToWindow && it.key.rootView === root && it.key.isShown } }
+                            val ms = modelEntries().filter { it.value.on && it.key.isAttachedToWindow && it.key.rootView === root && it.key.isShown }.associate { it.key to it.value }
                             for ((mv, _) in ms) {
                                 mv.getLocationOnScreen(gl)
                                 val x = e.rawX - gl[0]
@@ -1765,7 +1777,7 @@ val liquidGlassPlugin = plugin {
                 optics = MATERIALS[o.optString("material")] ?: MATERIALS.getValue("regular")
                 contentAlpha = when (o.optString("material")) { "clear" -> 0.12f; "frosted" -> 0.32f; else -> 0.2f }
                 synchronized(glassViews) { for (v in glassViews) v.post { v.invalidate() } }
-                val ms = synchronized(models) { models.keys.toList() }
+                val ms = modelEntries().map { it.key }
                 for (v in ms) v.post { decide(v); models[v]?.push() }
                 for (v in synchronized(gradients) { gradients.keys.toList() }) v.post { gradientAlpha(v) }
                 true
@@ -1811,7 +1823,7 @@ val liquidGlassPlugin = plugin {
         }
         controllers.clear()
         modelOn = false
-        val ms = synchronized(models) { models.keys.toList() }
+        val ms = modelEntries().map { it.key }
         for (v in ms) v.post { decide(v) }
         for (v in synchronized(gradients) { gradients.keys.toList() }) v.post { gradientAlpha(v) }
         synchronized(glassViews) {
