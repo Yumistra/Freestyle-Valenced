@@ -620,6 +620,8 @@ private class ModelGlass(v: View) {
 
     fun radiusPx(i: Int, v: View): Float {
         val c = if (!corner[i].isNaN()) corner[i] else if (!corner[0].isNaN()) corner[0] else 0f
+        // -1000 아래는 퍼센트 ("50%" 동그라미): 짧은 변 기준
+        if (c <= -1000f) return Math.min(v.width, v.height) * (-(c + 1000f)) / 100f
         return dp(v, c)
     }
 
@@ -764,7 +766,22 @@ private fun decide(v: View) {
         m.listening = true
         v.addOnLayoutChangeListener(m.listener)
     }
-    val anyR = m.corner.any { !it.isNaN() && it > 0f }
+    var anyR = m.corner.any { !it.isNaN() && (it > 0f || it < -1000f) }
+    // 모서리를 바깥 감싸개가 깎는 칸 (둥근 감싸개 + 넘침 숨김 안에 색만 칠한 네모 칸: 플러그인 카드 등) 은 감싸개의 모서리를 쓴다
+    if (!anyR && v.width > 0) {
+        var a = v.parent as? View
+        var k = 0
+        while (a != null && k++ < 3) {
+            if (Math.abs(a.width - v.width) > 3 || Math.abs(a.height - v.height) > 3) break
+            val am = models[a]
+            if (am != null && am.corner.any { !it.isNaN() && (it > 0f || it < -1000f) }) {
+                for (j in 0..4) m.corner[j] = am.corner[j]
+                anyR = true
+                break
+            }
+            a = a.parent as? View
+        }
+    }
     // 아직 크기가 없으면 (막 만들어져 자식이 붙기 전) 정하지 않는다: 첫 배치 때 다시 본다
     if (v.width <= 0 && !m.on) return
     // 자식이 없는 색 칸은 버튼이 아니라 그림 위에 덮는 막 (아바타 테두리, 반짝이 자리 등): 유리로 하면 아래 그림이 흐려진다
@@ -1051,19 +1068,27 @@ private fun hookModel(cl: ClassLoader, out: MutableList<XC_MethodHook.Unhook>) {
         out += XposedBridge.hookMethod(mth, object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val v = param.args[0] as? View ?: return
-                val i = param.args[1] as? Int ?: return
-                if (i !in 0..4) return
+                val i0 = param.args[1] as? Int ?: return
+                // 0 전체, 1~4 네 모서리, 5~12 시작/끝 이름 모서리 (왼쪽에서 오른쪽으로 쓰는 화면 기준으로 바꾼다)
+                val i = when (i0) { in 0..4 -> i0; 5, 12 -> 1; 6, 11 -> 2; 8, 9 -> 3; 7, 10 -> 4; else -> return }
                 val raw = param.args[2]
                 val f: Float = when (raw) {
                     is Float -> raw
+                    is Double -> raw.toFloat()
                     null -> Float.NaN
                     else -> try {
                         val isNull = raw.javaClass.getMethod("isNull").invoke(raw) as Boolean
-                        if (isNull) Float.NaN else (raw.javaClass.getMethod("asDouble").invoke(raw) as Double).toFloat()
+                        if (isNull) Float.NaN else {
+                            val type = try { raw.javaClass.getMethod("getType").invoke(raw)?.toString() } catch (_: Throwable) { null }
+                            if (type == "String") {
+                                val str = raw.javaClass.getMethod("asString").invoke(raw) as String
+                                if (str.endsWith("%")) -1000f - (str.dropLast(1).toFloatOrNull() ?: 0f) else str.toFloatOrNull() ?: Float.NaN
+                            } else (raw.javaClass.getMethod("asDouble").invoke(raw) as Double).toFloat()
+                        }
                     } catch (_: Throwable) { Float.NaN }
                 }
                 val m = models.getOrPut(v) { ModelGlass(v) }
-                m.corner[i] = if (f.isNaN() || f < 0f) Float.NaN else f
+                m.corner[i] = if (f.isNaN() || (f < 0f && f > -1000f)) Float.NaN else f
                 bgManager = param.thisObject
                 decide(v)
                 if (m.on) m.push()
