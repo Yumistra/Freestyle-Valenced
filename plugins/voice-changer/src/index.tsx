@@ -296,11 +296,13 @@ function makeDialList(list: any[]): any[] | null {
 
 function patchPanel(cleanup: (...f: Array<() => void>) => void) {
     const patch = (mod: any) => {
-        if (!mod || typeof mod.useControlsButtons !== 'function' || mod.__vcPanel) return
+        // 이 파일은 훅을 default 로 내보낸다
+        const key = typeof mod?.useControlsButtons === 'function' ? 'useControlsButtons' : 'default'
+        if (!mod || typeof mod[key] !== 'function' || mod.__vcPanel) return
         mod.__vcPanel = true
         barDiag.panel = true
         cleanup(
-            instead(mod, 'useControlsButtons', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+            instead(mod, key, function (this: unknown, args: any[], orig: (...a: any[]) => any) {
                 const res = orig.apply(this, args)
                 barDiag.panelRenders = (barDiag.panelRenders ?? 0) + 1
                 try {
@@ -336,7 +338,7 @@ function patchPanel(cleanup: (...f: Array<() => void>) => void) {
         const now = (lookupModuleWithImportedPath(PANEL) as any)?.[0] ?? (lookupModule(withProps('useControlsButtons') as any) as any)?.[0]
         if (now) {
             barDiag.panelFound = 'lookup'
-            whenReady(now, 'useControlsButtons', patch)
+            whenReady(now, 'default', patch)
         }
     } catch (e) {
         barDiag.err.push(`panel lookup: ${e}`)
@@ -345,7 +347,7 @@ function patchPanel(cleanup: (...f: Array<() => void>) => void) {
         keep(
             waitForModuleWithImportedPath(PANEL, (x: any) => {
                 barDiag.panelFound = 'wait'
-                whenReady(x, 'useControlsButtons', patch)
+                whenReady(x, 'default', patch)
             }),
         )
     } catch (e) {
@@ -355,7 +357,7 @@ function patchPanel(cleanup: (...f: Array<() => void>) => void) {
         keep(
             getModules(withProps('useControlsButtons') as any, (x: any) => {
                 barDiag.panelFound = 'props-later'
-                whenReady(x, 'useControlsButtons', patch)
+                whenReady(x, 'default', patch)
             }),
         )
     } catch (e) {
