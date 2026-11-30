@@ -945,6 +945,32 @@ private class RimDrawable(view: View, private val m: ModelGlass) : Drawable() {
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
+@Volatile private var prevList = ""
+@Volatile private var curList = ""
+private var snapRun: Runnable? = null
+/** 테스트 로그는 설정 화면에서 복사하니, 그 전에 보던 화면 (통화 화면 등) 의 유리 목록을 3초마다 찍어 둔다 */
+private fun startSnapshots() {
+    if (snapRun != null) return
+    val h = android.os.Handler(android.os.Looper.getMainLooper())
+    val r = object : Runnable {
+        override fun run() {
+            try {
+                val now = glassList()
+                // 칸 자리 목록이 많이 달라졌으면 (다른 화면) 이전 것을 남긴다
+                if (now.isNotEmpty() && now != curList) {
+                    val a = curList.lines().map { it.substringBefore(" c=") }.toSet()
+                    val b = now.lines().map { it.substringBefore(" c=") }.toSet()
+                    if (a.isNotEmpty() && (a intersect b).size * 2 < a.size) prevList = curList
+                    curList = now
+                }
+            } catch (_: Throwable) {}
+            h.postDelayed(this, 3000)
+        }
+    }
+    snapRun = r
+    h.postDelayed(r, 3000)
+}
+
 /** 테스트 로그용: 화면에 보이는 유리 칸 목록 */
 private fun glassList(): String {
     val sb = StringBuilder()
@@ -1613,6 +1639,7 @@ val liquidGlassPlugin = plugin {
         try { findBackdrop() } catch (t: Throwable) { backdropNote = "detect: $t" }
         if (realtime) try {
             hookModel(classLoader, unhooks)
+            startSnapshots()
         } catch (t: Throwable) {
             lastError = "model: $t"
         }
@@ -1759,6 +1786,7 @@ val liquidGlassPlugin = plugin {
                 .put("model", modelOn)
                 .put("modelGlass", modelCount)
                 .put("glass", try { glassList() } catch (t: Throwable) { "list: $t" })
+                .put("glassBefore", prevList)
                 .put("buttons", buttonsFound)
                 .put("probes", probesSeen)
                 .put("probed", probesRun)
