@@ -958,6 +958,7 @@ private class RimDrawable(view: View, private val m: ModelGlass) : Drawable() {
 }
 
 @Volatile private var prevList = ""
+private val history = ArrayList<String>()
 @Volatile private var curList = ""
 private var snapRun: Runnable? = null
 /** 테스트 로그는 설정 화면에서 복사하니, 그 전에 보던 화면 (통화 화면 등) 의 유리 목록을 3초마다 찍어 둔다 */
@@ -972,7 +973,14 @@ private fun startSnapshots() {
                 if (now.isNotEmpty() && now != curList) {
                     val a = curList.lines().map { it.substringBefore(" c=") }.toSet()
                     val b = now.lines().map { it.substringBefore(" c=") }.toSet()
-                    if (a.isNotEmpty() && (a intersect b).size * 2 < a.size) prevList = curList
+                    if (a.isNotEmpty() && (a intersect b).size * 2 < a.size) {
+                        // 유리가 하나도 아니라 다 "안 보임" 인 목록 (다른 화면에 가려진 때) 은 남기지 않는다
+                        if (curList.lines().count { it.startsWith("G ") || (it.startsWith("- ") && !it.startsWith("- notshown")) } > 2) {
+                            history.add(0, curList)
+                            while (history.size > 3) history.removeAt(history.size - 1)
+                            prevList = history.joinToString("\n=====\n")
+                        }
+                    }
                     curList = now
                 }
             } catch (_: Throwable) {}
@@ -990,7 +998,7 @@ private fun glassList(): String {
     val loc = IntArray(2)
     for ((v, m) in ms) {
         if (sb.length > 9000) break
-        if (!v.isAttachedToWindow || !v.isShown || Color.alpha(m.color) < 30) continue
+        if (!v.isAttachedToWindow || !v.isShown || (Color.alpha(m.color) < 8 && !m.border)) continue
         v.getLocationOnScreen(loc)
         val kids = if (v is ViewGroup) (0 until Math.min(v.childCount, 4)).joinToString("/") { v.getChildAt(it).javaClass.simpleName } else ""
         sb.append(if (m.on) "G " else if (v.foreground is RimDrawable) "R " else "- ${m.why} ")

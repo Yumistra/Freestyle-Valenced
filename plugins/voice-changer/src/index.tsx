@@ -2,7 +2,7 @@ import { ToastActionCreators } from '@valenced/discord/actions'
 import { Clipboard } from '@valenced/externals/react-native-clipboard'
 import { Design } from '@valenced/discord/design'
 import { callNativeMethod } from '@valenced/modules/native'
-import { getModuleWithImportedPath, waitForModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
+import { getModuleWithImportedPath, lookupModuleWithImportedPath, waitForModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { instead } from '@valenced/patcher'
 import { Children, cloneElement, createElement, isValidElement, useEffect, useState } from 'react'
 import { ScrollView, View } from 'react-native'
@@ -161,17 +161,43 @@ function patchDrawer(cleanup: (...f: Array<() => void>) => void) {
             },
         )
     }
-    getModuleWithImportedPath(FOCUSED, (m: any) => {
-        barDiag.drawerFound = true
-        if (m) whenReady(m, 'default', patch)
-        else cleanup(waitForModuleWithImportedPath(FOCUSED, (x: any) => void whenReady(x, 'default', patch)) as any)
-    })
+    // 이미 읽힌 파일이면 바로, 아직이면 (통화 화면은 처음 들어갈 때 읽힌다) 읽힐 때
+    try {
+        const now = (lookupModuleWithImportedPath(FOCUSED) as any)?.[0]
+        if (now) {
+            barDiag.drawerFound = 'lookup'
+            whenReady(now, 'default', patch)
+        }
+    } catch {}
+    try {
+        keep(
+            waitForModuleWithImportedPath(FOCUSED, (x: any) => {
+                barDiag.drawerFound = 'wait'
+                whenReady(x, 'default', patch)
+            }) as any,
+        )
+    } catch {}
+    try {
+        keep(
+            getModuleWithImportedPath(FOCUSED, (m: any) => {
+                if (!m) return
+                barDiag.drawerFound = 'get'
+                whenReady(m, 'default', patch)
+            }) as any,
+        )
+    } catch {}
 }
 
 /**
  * 디스코드는 파일을 다 읽었다는 신호를 내보낸 "뒤에" default 를 채운다. 그 신호 때 바로 보면 default 가 아직 비어 있어서
  * (0.3.3 까지 버튼이 안 붙던 이유) 채워질 때까지 잠깐씩 다시 본다
  */
+const keepers: any[] = []
+/** 함수일 때만 정리 목록에 (못 찾으면 아무것도 안 돌려주는 찾기 함수가 있다) */
+function keep(f: any) {
+    if (typeof f === 'function') keepers.push(f)
+}
+
 function whenReady(mod: any, key: string, go: (m: any) => void) {
     let n = 0
     const tick = () => {
@@ -234,11 +260,31 @@ function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
             },
         )
     }
-    getModuleWithImportedPath(ACTION_BAR, (m: any) => {
-        barDiag.barFound = true
-        if (m) whenReady(m, 'default', patch)
-        else cleanup(waitForModuleWithImportedPath(ACTION_BAR, (x: any) => void whenReady(x, 'default', patch)) as any)
-    })
+    // 이미 읽힌 파일이면 바로, 아직이면 (통화 화면은 처음 들어갈 때 읽힌다) 읽힐 때
+    try {
+        const now = (lookupModuleWithImportedPath(ACTION_BAR) as any)?.[0]
+        if (now) {
+            barDiag.barFound = 'lookup'
+            whenReady(now, 'default', patch)
+        }
+    } catch {}
+    try {
+        keep(
+            waitForModuleWithImportedPath(ACTION_BAR, (x: any) => {
+                barDiag.barFound = 'wait'
+                whenReady(x, 'default', patch)
+            }) as any,
+        )
+    } catch {}
+    try {
+        keep(
+            getModuleWithImportedPath(ACTION_BAR, (m: any) => {
+                if (!m) return
+                barDiag.barFound = 'get'
+                whenReady(m, 'default', patch)
+            }) as any,
+        )
+    } catch {}
 }
 
 export default plugin({
@@ -254,7 +300,7 @@ export default plugin({
         } catch {}
         // 저장된 설정을 읽어 오는 데 시간이 걸릴 수 있어서 조금 뒤에 한 번 더
         const again = [1500, 5000].map(ms => setTimeout(send, ms))
-        cleanup(() => again.forEach(clearTimeout), () => native('set', ['off']).catch(() => {}))
+        cleanup(() => { keepers.splice(0).forEach(f => { try { f() } catch {} }) }, () => again.forEach(clearTimeout), () => native('set', ['off']).catch(() => {}))
     },
     SettingsComponent: SettingsPage,
 } as any)
