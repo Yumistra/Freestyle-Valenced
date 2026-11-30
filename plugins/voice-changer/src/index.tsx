@@ -110,6 +110,32 @@ function CallDial() {
 const ACTION_BAR = 'modules/video_calls/native/components/ChannelCallActionBar.tsx'
 
 /** 통화 화면 아래 버튼 줄 (카메라, 화면 공유, 마이크, 사운드보드, 나가기) 에 다이얼 버튼을 하나 더 넣는다 */
+/**
+ * 바깥 감싸개 (분석용 Provider 등) 안으로 내려가 버튼이 3개 이상 나란히 든 줄을 찾고, 그 줄의 마지막 (나가기) 버튼 앞에 다이얼 버튼을 넣는다.
+ * 예전에는 감싸개 바로 안에 넣어서 버튼 줄 밖 (시트에 가려지는 자리) 에 그려졌다
+ */
+function inject(el: any, depth: number): any {
+    if (!isValidElement(el) || depth > 8) return null
+    const ch = (el.props as any)?.children
+    if (ch == null) return null
+    const kids = Children.toArray(ch)
+    const els = kids.filter(k => isValidElement(k))
+    if (els.length >= 3) {
+        if (kids.some((k: any) => k?.key === '.$vc-dial' || k?.key === 'vc-dial')) return el
+        const at = kids.lastIndexOf(els[els.length - 1])
+        kids.splice(at, 0, createElement(CallDial, { key: 'vc-dial' }))
+        return cloneElement(el, undefined, ...kids)
+    }
+    for (let i = 0; i < kids.length; i++) {
+        const r = inject(kids[i], depth + 1)
+        if (r && r !== kids[i]) {
+            kids[i] = r
+            return cloneElement(el, undefined, ...kids)
+        }
+    }
+    return null
+}
+
 function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
     const patch = (mod: any) => {
         if (!mod || typeof mod.default !== 'function' || mod.__vcDial) return
@@ -118,15 +144,8 @@ function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
             instead(mod, 'default', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
                 const el = orig.apply(this, args)
                 try {
-                    const dial = createElement(CallDial, { key: 'vc-dial' })
-                    if (isValidElement(el) && (el.props as any)?.children != null) {
-                        const kids = Children.toArray((el.props as any).children)
-                        // 나가기(빨간) 버튼 바로 앞에
-                        const at = Math.max(0, kids.length - 1)
-                        kids.splice(at, 0, dial)
-                        return cloneElement(el, undefined, ...kids)
-                    }
-                    return createElement(View, { style: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' } }, el, dial)
+                    const out = inject(el, 0)
+                    return out ?? el
                 } catch {
                     return el
                 }
