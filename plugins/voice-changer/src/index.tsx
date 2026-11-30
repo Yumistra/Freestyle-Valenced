@@ -108,7 +108,7 @@ function CallDial() {
 }
 
 /** 통화 화면 버튼 자리 진단 (테스트 로그에 같이 복사) */
-const barDiag = { bar: false, drawer: false, barRenders: 0, drawerRenders: 0, injected: 0, lastShape: '' }
+const barDiag: any = { barFound: false, drawerFound: false, bar: false, drawer: false, barRenders: 0, drawerRenders: 0, injected: 0, lastShape: '' }
 const FOCUSED = 'modules/video_calls/native/components/FocusedControlsBottomControls.tsx'
 const wrapped = new WeakMap<any, any>()
 /** 아래 버튼 줄 요소의 컴포넌트를 감싸서, 그린 결과에 다이얼 버튼을 넣는다 */
@@ -162,9 +162,24 @@ function patchDrawer(cleanup: (...f: Array<() => void>) => void) {
         )
     }
     getModuleWithImportedPath(FOCUSED, (m: any) => {
-        if (m) patch(m)
-        else cleanup(waitForModuleWithImportedPath(FOCUSED, (x: any) => void patch(x)) as any)
+        barDiag.drawerFound = true
+        if (m) whenReady(m, 'default', patch)
+        else cleanup(waitForModuleWithImportedPath(FOCUSED, (x: any) => void whenReady(x, 'default', patch)) as any)
     })
+}
+
+/**
+ * 디스코드는 파일을 다 읽었다는 신호를 내보낸 "뒤에" default 를 채운다. 그 신호 때 바로 보면 default 가 아직 비어 있어서
+ * (0.3.3 까지 버튼이 안 붙던 이유) 채워질 때까지 잠깐씩 다시 본다
+ */
+function whenReady(mod: any, key: string, go: (m: any) => void) {
+    let n = 0
+    const tick = () => {
+        if (typeof mod?.[key] === 'function') return go(mod)
+        if (typeof mod?.exports?.[key] === 'function') return go(mod.exports)
+        if (n++ < 100) setTimeout(tick, n < 5 ? 0 : 100)
+    }
+    tick()
 }
 
 const ACTION_BAR = 'modules/video_calls/native/components/ChannelCallActionBar.tsx'
@@ -220,8 +235,9 @@ function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
         )
     }
     getModuleWithImportedPath(ACTION_BAR, (m: any) => {
-        if (m) patch(m)
-        else cleanup(waitForModuleWithImportedPath(ACTION_BAR, (x: any) => void patch(x)) as any)
+        barDiag.barFound = true
+        if (m) whenReady(m, 'default', patch)
+        else cleanup(waitForModuleWithImportedPath(ACTION_BAR, (x: any) => void whenReady(x, 'default', patch)) as any)
     })
 }
 
