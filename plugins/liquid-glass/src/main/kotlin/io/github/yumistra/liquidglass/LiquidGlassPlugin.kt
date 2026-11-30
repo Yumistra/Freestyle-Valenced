@@ -782,6 +782,36 @@ private fun decide(v: View) {
             a = a.parent as? View
         }
     }
+    // 둥근 묶음 (설정 카드 묶음) 안의 줄: 줄마다 색이 칠해져 있고 둥근 모서리는 묶음에만 있다.
+    // 묶음의 가장자리에 닿은 모서리만 묶음의 둥근 정도를 받는다 (첫 줄은 위, 마지막 줄은 아래), 가운데 줄은 네모 유리
+    var grouped = false
+    if (!anyR && v.width > 0) {
+        var a = v.parent as? View
+        var ox = v.left
+        var oy = v.top
+        var k = 0
+        while (a != null && k++ < 3) {
+            val am = models[a]
+            if (am != null && am.corner.any { !it.isNaN() && (it > 0f || it < -1000f) } && v.width >= a.width - dp(v, 2f)) {
+                val tol = dp(v, 2f)
+                val top = oy <= tol
+                val bottom = oy + v.height >= a.height - tol
+                val left = ox <= tol
+                val right = ox + v.width >= a.width - tol
+                fun cr(j: Int) = if (!am.corner[j].isNaN()) am.corner[j] else if (!am.corner[0].isNaN()) am.corner[0] else 0f
+                m.corner[0] = 0f
+                m.corner[1] = if (top && left) cr(1) else 0f
+                m.corner[2] = if (top && right) cr(2) else 0f
+                m.corner[3] = if (bottom && right) cr(3) else 0f
+                m.corner[4] = if (bottom && left) cr(4) else 0f
+                grouped = true
+                break
+            }
+            ox += a.left
+            oy += a.top
+            a = a.parent as? View
+        }
+    }
     // 아직 크기가 없으면 (막 만들어져 자식이 붙기 전) 정하지 않는다: 첫 배치 때 다시 본다
     if (v.width <= 0 && !m.on) return
     // 자식이 없는 색 칸은 버튼이 아니라 그림 위에 덮는 막 (아바타 테두리, 반짝이 자리 등): 유리로 하면 아래 그림이 흐려진다
@@ -810,7 +840,7 @@ private fun decide(v: View) {
     }
     // 그림 위에 덮인 칸 (아바타 테두리 고리, 사진 위 막) 은 유리로 하면 아래 그림이 흐려진다
     val overImg = overImage(v)
-    val base = glassOn && modelOn && (Color.alpha(m.color) >= 8 || m.border) && (anyR || (bar && Color.alpha(m.color) >= 30)) && !small && !leaf && !hidden && !overImg
+    val base = glassOn && modelOn && (Color.alpha(m.color) >= 8 || m.border) && (anyR || grouped || (bar && Color.alpha(m.color) >= 30)) && !small && !leaf && !hidden && !overImg
     // 유리 그림 칸이 칸 안에 그려져서 움직임은 그대로 따라간다 (움직여도 유리)
     // 회전한 칸은 뒤 화면 효과가 엉뚱한 모양으로 잘려 나와서 유리를 달지 않는다
     val rotated = v.rotation != 0f || v.rotationX != 0f || v.rotationY != 0f
@@ -839,7 +869,7 @@ private fun decide(v: View) {
         want -> ""
         !glassOn || !modelOn -> "off"
         Color.alpha(m.color) < 8 && !m.border -> "nocolor"
-        !(anyR || (bar && Color.alpha(m.color) >= 30)) -> "square"
+        !(anyR || grouped || (bar && Color.alpha(m.color) >= 30)) -> "square"
         small -> "small"
         leaf -> "leaf"
         hidden -> "hidden"
