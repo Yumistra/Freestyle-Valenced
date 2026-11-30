@@ -27,6 +27,8 @@ import java.util.WeakHashMap
 @Volatile private var hooked = false
 @Volatile private var reads = 0L
 @Volatile private var processed = 0L
+/** 마지막으로 마이크 소리를 바꾼 때 (음성 메시지 파일을 두 번 바꾸지 않게) */
+@Volatile internal var lastProcessedAt = 0L
 @Volatile private var rate = 0
 @Volatile private var channels = 0
 @Volatile private var format = 0
@@ -137,7 +139,7 @@ private class PitchShifter(sr: Int, private val ratio: Float) {
 }
 
 /** 채널 하나의 처리 사슬 */
-private class Chain(val kind: String, sr: Int) {
+internal class Chain(val kind: String, sr: Int) {
     private val pitch: PitchShifter? = when (kind) {
         "girl" -> PitchShifter(sr, 1.45f)
         "deep" -> PitchShifter(sr, 0.72f)
@@ -305,6 +307,7 @@ private object AfterRead : XC_MethodHook() {
                 else -> return
             }
             processed++
+            lastProcessedAt = android.os.SystemClock.uptimeMillis()
         } catch (t: Throwable) {
             lastError = t.toString()
         }
@@ -345,6 +348,12 @@ val voiceChangerPlugin = plugin {
             synchronized(states) { states.clear() }
             true
         }
+        // 음성 메시지: 녹음이 끝난 파일을 고른 목소리로 다시 만든다
+        registerNativeMethod("${manifest.id}.processFile") { args ->
+            val path = args.getOrNull(0) as? String ?: return@registerNativeMethod "no path"
+            val kind = (args.getOrNull(1) as? String) ?: voice
+            processVoiceFile(path, kind)
+        }
         registerNativeMethod("${manifest.id}.status") {
             JSONObject()
                 .put("voice", voice)
@@ -358,6 +367,7 @@ val voiceChangerPlugin = plugin {
                 .put("channels", channels)
                 .put("format", format)
                 .put("error", lastError ?: JSONObject.NULL)
+                .put("voiceMessage", lastFileResult ?: JSONObject.NULL)
                 .toString()
         }
     }

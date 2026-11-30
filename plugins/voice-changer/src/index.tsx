@@ -4,7 +4,7 @@ import { Design } from '@valenced/discord/design'
 import { callNativeMethod } from '@valenced/modules/native'
 import { getModuleWithImportedPath, lookupModuleWithImportedPath, waitForModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { instead } from '@valenced/patcher'
-import { getModules, lookupModule } from '@valenced/modules/finders'
+import { getModules, lookupModule, lookupModules } from '@valenced/modules/finders'
 import { withProps } from '@valenced/modules/finders/filters'
 import { Children, cloneElement, createElement, isValidElement, useEffect, useState } from 'react'
 import { ScrollView, View } from 'react-native'
@@ -86,7 +86,7 @@ function SettingsPage() {
                 variant="secondary"
                 text="Copy test log"
                 onPress={() => {
-                    Clipboard.setString(`Voice Changer ${voice()}\n${JSON.stringify(st, null, 1)}\ncallButton ${JSON.stringify(barDiag)}`)
+                    Clipboard.setString(`Voice Changer ${voice()}\n${JSON.stringify(st, null, 1)}\ncallButton ${JSON.stringify(barDiag)}\nvoiceMessage ${JSON.stringify(vmDiag)}`)
                     toast('Copied')
                 }}
             />
@@ -365,6 +365,89 @@ function patchPanel(cleanup: (...f: Array<() => void>) => void) {
     }
 }
 
+/** 음성 메시지: 녹음이 끝나 파일이 나오면, 디스코드가 그 파일을 쓰기 전에 목소리를 바꿔 덮어쓴다 */
+const vmDiag: any = { found: false, stops: 0, last: null as any }
+const engines = new WeakMap<object, any>()
+
+function findPath(v: any): string | null {
+    if (typeof v === 'string' && (v.startsWith('/') || v.startsWith('file://'))) return v
+    if (v && typeof v === 'object') {
+        for (const k of ['path', 'filePath', 'uri', 'file', 'fileUri']) if (typeof v[k] === 'string') return findPath(v[k])
+    }
+    return null
+}
+
+function wrapEngine(e: any): any {
+    if (!e || (typeof e !== 'object' && typeof e !== 'function')) return e
+    const hit = engines.get(e)
+    if (hit) return hit
+    const p = new Proxy(e, {
+        get(t, k) {
+            const v = t[k]
+            if (k === 'stopLocalAudioRecording' && typeof v === 'function') {
+                return (cb: any, ...rest: any[]) =>
+                    v.call(
+                        t,
+                        (...out: any[]) => {
+                            vmDiag.stops++
+                            const path = out.map(findPath).find(Boolean)
+                            vmDiag.last = { args: out.map(a => (typeof a === 'object' ? Object.keys(a ?? {}).join(',') : typeof a)), path }
+                            const done = () => {
+                                try {
+                                    cb?.(...out)
+                                } catch {}
+                            }
+                            if (!path || voice() === 'off') return done()
+                            native('processFile', [path, voice()])
+                                .then(r => {
+                                    vmDiag.last.result = r
+                                })
+                                .catch(err => {
+                                    vmDiag.last.result = String(err)
+                                })
+                                .finally(done)
+                        },
+                        ...rest,
+                    )
+            }
+            return typeof v === 'function' ? v.bind(t) : v
+        },
+    })
+    engines.set(e, p)
+    return p
+}
+
+function patchVoiceMessages(cleanup: (...f: Array<() => void>) => void) {
+    const patch = (mod: any) => {
+        if (!mod || typeof mod.getVoiceEngine !== 'function' || mod.__vcVM) return
+        mod.__vcVM = true
+        vmDiag.found = true
+        cleanup(
+            instead(mod, 'getVoiceEngine', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+                const e = orig.apply(this, args)
+                try {
+                    return wrapEngine(e)
+                } catch {
+                    return e
+                }
+            }) as any,
+            () => {
+                mod.__vcVM = false
+            },
+        )
+    }
+    try {
+        for (const [m] of (lookupModules(withProps('getVoiceEngine') as any) as any) ?? []) patch(m)
+    } catch (e) {
+        barDiag.err.push(`vm lookup: ${e}`)
+    }
+    try {
+        keep(getModules(withProps('getVoiceEngine') as any, (m: any) => patch(m), { max: 5 } as any))
+    } catch (e) {
+        barDiag.err.push(`vm getModules: ${e}`)
+    }
+}
+
 function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
     const patch = (mod: any) => {
         if (!mod || typeof mod.default !== 'function' || mod.__vcDial) return
@@ -453,6 +536,9 @@ export default plugin({
         }
         try {
             patchDrawer(cleanup)
+        } catch {}
+        try {
+            patchVoiceMessages(cleanup)
         } catch {}
         try {
             patchPanel(cleanup)
