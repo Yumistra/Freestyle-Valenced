@@ -24,6 +24,7 @@ Plugins for Valenced.
 | Server Count | `yumistra.server-count` |
 | Show Hidden Channels | `yumistra.show-hidden-channels` |
 | Voice Tools | `yumistra.voice-tools` |
+| Voice Changer | `yumistra.voice-changer` |
 | Shizuku Permissions | `yumistra.shizuku-permissions` |
 
 ## Discord Watch
