@@ -265,6 +265,104 @@ function inject(el: any, depth: number): any {
     return null
 }
 
+const PANEL = 'modules/voice_panel/native/controls/useControlsButtons.tsx'
+
+/** 버튼 목록 (어디에 들었든) 에서 나가기 버튼 바로 앞에 다이얼 버튼 칸을 넣는다 */
+const dialCache = new WeakMap<any[], any[]>()
+function addDialItem(list: any[]): any[] | null {
+    // 원래 목록이 그대로면 같은 결과를 돌려준다 (매번 새 목록이면 쓸데없이 다시 그린다)
+    const hit = dialCache.get(list)
+    if (hit) return hit
+    const made = makeDialList(list)
+    if (made) dialCache.set(list, made)
+    return made
+}
+function makeDialList(list: any[]): any[] | null {
+    const at = list.findIndex(b => b && typeof b === 'object' && b.key === 'connected-disconnect')
+    if (at < 0 || list.some(b => b?.key === 'vc-dial')) return null
+    const ref = list.find(b => b?.type === 'icon-normal') ?? list[at]
+    const item = { ...ref, key: 'vc-dial', type: 'icon-normal', render: function VCDialItem() { return createElement(CallDial, null) } }
+    const out = [...list]
+    out.splice(at, 0, item)
+    // 줄 폭이 정해져 있어서 숫자 폭이면 전체를 조금씩 줄여 한 칸 자리를 만든다
+    const nums = out.filter(b => typeof b?.width === 'number')
+    if (nums.length === out.length) {
+        const total = list.reduce((a, b) => a + b.width, 0)
+        const k = total / (total + item.width)
+        for (let i = 0; i < out.length; i++) out[i] = { ...out[i], width: out[i].width * k }
+    }
+    return out
+}
+
+function patchPanel(cleanup: (...f: Array<() => void>) => void) {
+    const patch = (mod: any) => {
+        if (!mod || typeof mod.useControlsButtons !== 'function' || mod.__vcPanel) return
+        mod.__vcPanel = true
+        barDiag.panel = true
+        cleanup(
+            instead(mod, 'useControlsButtons', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+                const res = orig.apply(this, args)
+                barDiag.panelRenders = (barDiag.panelRenders ?? 0) + 1
+                try {
+                    if (Array.isArray(res)) {
+                        const n = addDialItem(res)
+                        if (n) {
+                            barDiag.injected++
+                            return n
+                        }
+                    } else if (res && typeof res === 'object') {
+                        for (const k of Object.keys(res)) {
+                            if (Array.isArray(res[k])) {
+                                const n = addDialItem(res[k])
+                                if (n) {
+                                    barDiag.injected++
+                                    return { ...res, [k]: n }
+                                }
+                            }
+                        }
+                        barDiag.lastShape = 'panel:' + Object.keys(res).join(',')
+                    }
+                } catch (e) {
+                    barDiag.err.push(`panel: ${e}`)
+                }
+                return res
+            }) as any,
+            () => {
+                mod.__vcPanel = false
+            },
+        )
+    }
+    try {
+        const now = (lookupModuleWithImportedPath(PANEL) as any)?.[0] ?? (lookupModule(withProps('useControlsButtons') as any) as any)?.[0]
+        if (now) {
+            barDiag.panelFound = 'lookup'
+            whenReady(now, 'useControlsButtons', patch)
+        }
+    } catch (e) {
+        barDiag.err.push(`panel lookup: ${e}`)
+    }
+    try {
+        keep(
+            waitForModuleWithImportedPath(PANEL, (x: any) => {
+                barDiag.panelFound = 'wait'
+                whenReady(x, 'useControlsButtons', patch)
+            }),
+        )
+    } catch (e) {
+        barDiag.err.push(`panel wait: ${e}`)
+    }
+    try {
+        keep(
+            getModules(withProps('useControlsButtons') as any, (x: any) => {
+                barDiag.panelFound = 'props-later'
+                whenReady(x, 'useControlsButtons', patch)
+            }),
+        )
+    } catch (e) {
+        barDiag.err.push(`panel getModules: ${e}`)
+    }
+}
+
 function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
     const patch = (mod: any) => {
         if (!mod || typeof mod.default !== 'function' || mod.__vcDial) return
@@ -353,6 +451,9 @@ export default plugin({
         }
         try {
             patchDrawer(cleanup)
+        } catch {}
+        try {
+            patchPanel(cleanup)
         } catch (e) {
             barDiag.err.push(String(e))
         }
