@@ -84,7 +84,7 @@ function SettingsPage() {
                 variant="secondary"
                 text="Copy test log"
                 onPress={() => {
-                    Clipboard.setString(`Voice Changer ${voice()}\n${JSON.stringify(st, null, 1)}`)
+                    Clipboard.setString(`Voice Changer ${voice()}\n${JSON.stringify(st, null, 1)}\ncallButton ${JSON.stringify(barDiag)}`)
                     toast('Copied')
                 }}
             />
@@ -105,6 +105,66 @@ function CallDial() {
             }}
         />
     )
+}
+
+/** 통화 화면 버튼 자리 진단 (테스트 로그에 같이 복사) */
+const barDiag = { bar: false, drawer: false, barRenders: 0, drawerRenders: 0, injected: 0, lastShape: '' }
+const FOCUSED = 'modules/video_calls/native/components/FocusedControlsBottomControls.tsx'
+const wrapped = new WeakMap<any, any>()
+/** 아래 버튼 줄 요소의 컴포넌트를 감싸서, 그린 결과에 다이얼 버튼을 넣는다 */
+function wrapType(t: any): any {
+    if (wrapped.has(t)) return wrapped.get(t)
+    const fn = typeof t === 'function' && !t.prototype?.isReactComponent ? t : typeof t?.type === 'function' ? t.type : null
+    if (!fn) return t
+    const W = function VCBar(props: any) {
+        const el = fn(props)
+        try {
+            const out = inject(el, 0)
+            if (out && out !== el) barDiag.injected++
+            else barDiag.lastShape = shape(el, 0)
+            return out ?? el
+        } catch {
+            return el
+        }
+    }
+    wrapped.set(t, W)
+    return W
+}
+function shape(el: any, d: number): string {
+    if (!isValidElement(el) || d > 4) return typeof el
+    const t: any = el.type
+    const n = typeof t === 'string' ? t : t?.displayName ?? t?.name ?? (t?.$$typeof ? String(t.$$typeof.description ?? 'obj') : '?')
+    const k = Children.toArray((el.props as any)?.children)
+    return `${n}(${k.map(c => shape(c, d + 1)).join(',')})`
+}
+
+function patchDrawer(cleanup: (...f: Array<() => void>) => void) {
+    const patch = (mod: any) => {
+        if (!mod || typeof mod.default !== 'function' || mod.__vcDrawer) return
+        mod.__vcDrawer = true
+        barDiag.drawer = true
+        cleanup(
+            instead(mod, 'default', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+                barDiag.drawerRenders++
+                try {
+                    const p = args[0]
+                    const ab = p?.actionBar
+                    if (isValidElement(ab)) {
+                        const W = wrapType(ab.type)
+                        if (W !== ab.type) return orig.apply(this, [{ ...p, actionBar: createElement(W, { ...(ab.props as any), key: ab.key }) }, ...args.slice(1)])
+                    }
+                } catch {}
+                return orig.apply(this, args)
+            }) as any,
+            () => {
+                mod.__vcDrawer = false
+            },
+        )
+    }
+    getModuleWithImportedPath(FOCUSED, (m: any) => {
+        if (m) patch(m)
+        else cleanup(waitForModuleWithImportedPath(FOCUSED, (x: any) => void patch(x)) as any)
+    })
 }
 
 const ACTION_BAR = 'modules/video_calls/native/components/ChannelCallActionBar.tsx'
@@ -140,11 +200,15 @@ function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
     const patch = (mod: any) => {
         if (!mod || typeof mod.default !== 'function' || mod.__vcDial) return
         mod.__vcDial = true
+        barDiag.bar = true
         cleanup(
             instead(mod, 'default', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
                 const el = orig.apply(this, args)
+                barDiag.barRenders++
                 try {
                     const out = inject(el, 0)
+                    if (out && out !== el) barDiag.injected++
+                    else barDiag.lastShape = shape(el, 0)
                     return out ?? el
                 } catch {
                     return el
@@ -168,6 +232,9 @@ export default plugin({
         send()
         try {
             patchCallBar(cleanup)
+        } catch {}
+        try {
+            patchDrawer(cleanup)
         } catch {}
         // 저장된 설정을 읽어 오는 데 시간이 걸릴 수 있어서 조금 뒤에 한 번 더
         const again = [1500, 5000].map(ms => setTimeout(send, ms))
