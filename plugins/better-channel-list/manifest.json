@@ -2,10 +2,10 @@
 	"format": 1,
 	"id": "yumistra.better-channel-list",
 	"name": "Better Channel List",
-	"description": "Shows the last message under each channel and gives channels emoji icons.",
+	"description": "Shows the most recent message under each channel.",
 	"author": "Yumistra",
 	"icon": "ChatIcon",
-	"version": "1.0.5",
+	"version": "1.0.6",
 	"dependencies": {
 		"valenced.api": {},
 		"discord": {}

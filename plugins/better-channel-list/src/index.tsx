@@ -343,11 +343,15 @@ function SplitName({ name, colors, style, variant, userId, guildId, real, color 
         const lineHeight = ts?.lineHeight ?? 18
         status.variant = `${v} ${fontSize}/${lineHeight}`
         // 글자 크기는 메시지 줄과 같게, 효과가 줄 높이를 조금 넘어도 자르지 않는다
+        // 이름 스타일 글꼴은 그린 뒤에 불러와져서 자리를 잰 것보다 넓게 그려진다 (뒤의 메시지 글과 겹치던 문제).
+        // 그래서 실제로 그려진 크기를 재서 그만큼 자리를 잡고, 넘치는 것은 잘라 낸다. 너무 긴 이름은 줄의 절반까지만
         return (
-            <View style={{ justifyContent: 'center', flexShrink: 0 }}>
-                <Boundary fallback={<Text style={{ fontSize, color: color ?? textColor() }}>{name}</Text>}>
-                    <UWE userId={userId} guildId={guildId} userName={name} variant={v} style={{ fontSize, ...(color ? { color } : null) }} lineClamp={1} effectDisplayType={1} />
-                </Boundary>
+            <View style={{ justifyContent: 'center', flexShrink: 1, maxWidth: '55%', overflow: 'hidden' }}>
+                <FitName lineHeight={lineHeight}>
+                    <Boundary fallback={<Text style={{ fontSize, color: color ?? textColor() }}>{name}</Text>}>
+                        <UWE userId={userId} guildId={guildId} userName={name} variant={v} style={{ fontSize, ...(color ? { color } : null) }} lineClamp={1} effectDisplayType={1} />
+                    </Boundary>
+                </FitName>
             </View>
         )
     }

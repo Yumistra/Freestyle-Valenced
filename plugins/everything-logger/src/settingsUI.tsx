@@ -3,14 +3,15 @@ import { Design } from '@valenced/discord/design'
 import { refreshSettings, registerSettingsItem } from '@valenced/discord/modules/settings'
 import { ReactNavigationNative } from '@valenced/externals/react-navigation'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { LayoutAnimation, ScrollView, View } from 'react-native'
+import { Clipboard, LayoutAnimation, ScrollView, View } from 'react-native'
 import { openColorPicker, SUGGESTED, toInt } from './colorPicker'
 import { CompanionGroup, sendCompanion, useWatchStatus } from './companion'
 import { FilterSettings } from './filtersUI'
 import { clearAll, expire } from './logger'
 import { LOGS_ROUTE, palette } from './logs'
 import { SERVERS_ROUTE } from './servers'
-import { bindIfNone, events, KEEP_OPTIONS, logs, onChange, seen, setSettings, settings, type Settings } from './store'
+import { bindIfNone, events, KEEP_OPTIONS, logs, notes, onChange, seen, setSettings, settings, storeDiag, type Settings } from './store'
+import { callNativeMethod } from '@valenced/modules/native'
 import { exportLogs, importLogs } from './transfer'
 
 /**
@@ -357,6 +358,45 @@ function NavButton({ icon, label, sub, onPress, arrow = true }: { icon: string; 
     return <TableRow icon={rowIcon(icon)} label={label} subLabel={sub} arrow={arrow} onPress={onPress} />
 }
 
+/** 고장 났을 때 보내 달라고 할 정보 (메시지 내용은 넣지 않는다) */
+async function copyDebug(api: any) {
+    const ask = async (name: string) => {
+        try {
+            return String((await (callNativeMethod as any)(`yumistra.everything-logger.${name}`, [])) ?? '')
+        } catch (e: any) {
+            return `error: ${e?.message ?? e}`
+        }
+    }
+    const count = (f: () => any) => {
+        try {
+            const v = f()
+            return Array.isArray(v) ? v.length : Object.keys(v ?? {}).length
+        } catch (e: any) {
+            return `error: ${e?.message ?? e}`
+        }
+    }
+    let size: any = '?'
+    try {
+        size = JSON.stringify(api?.jsonStorage?.cache ?? {}).length
+    } catch (e: any) {
+        size = `error: ${e?.message ?? e}`
+    }
+    const s: any = settings()
+    const info = {
+        storageLoaded: !!api?.jsonStorage?.cache && typeof api.jsonStorage.cache === 'object',
+        storageChars: size,
+        logs: count(logs),
+        seen: count(seen),
+        events: count(events),
+        notes: count(notes),
+        store: storeDiag,
+        backup: await ask('backupInfo'),
+        native: await ask('status'),
+        settings: Object.fromEntries(Object.entries(s).filter(([k]) => !['allow', 'block', 'searches', 'onlyServers'].includes(k))),
+    }
+    Clipboard.setString(`Everything Logger debug\n${JSON.stringify(info, null, 1)}`)
+}
+
 export function SettingsPage({ api }: { api?: any }) {
     if (api?.jsonStorage) bindIfNone(api.jsonStorage)
     useSettings()
@@ -370,6 +410,7 @@ export function SettingsPage({ api }: { api?: any }) {
                     <NavButton key={g.key} icon={g.icon} label={g.title} onPress={() => nav?.navigate?.(routeOf(g.key))} />
                 ))}
             </Stack>
+            <NavButton icon="CopyIcon" label="Copy debug log" arrow={false} onPress={() => copyDebug(api)} />
         </Page>
     )
 }

@@ -17,7 +17,7 @@ import { migrateOld, pullCompanion } from './transfer'
 import { autoCollect, sendCompanion } from './companion'
 import { patchReactors } from './reactors'
 import { registerGroups, SettingsPage } from './settingsUI'
-import { bind, flush, notes, unbind } from './store'
+import { bind, flush, notes, recover, storeDiag, unbind } from './store'
 
 /**
  * Everything Logger: 지운 메시지는 빨간, 수정한 메시지는 연한 회색으로 핑(노란 배경)과 같은 모양으로 남긴다.
@@ -137,7 +137,20 @@ export default plugin({
             // 디스코드가 꺼진 동안 Discord Watch 가 모은 기록을 보내 달라고 한다
             autoCollect().catch(() => {})
         }
+        // 저장소가 깨져서 못 읽었거나 비었으면 예비 사본에서 되살린다 (그대로 두면 로그가 사라지고 설정 스위치가 안 움직인다)
+        const slow = setTimeout(() => {
+            if (storeDiag.loadState === 'waiting') storeDiag.loadState = 'slow'
+        }, 8000)
+        cleanup(() => clearTimeout(slow))
         Promise.resolve(jsonStorage.cache ?? jsonStorage.get?.())
+            .then(
+                () => true,
+                (e: any) => {
+                    storeDiag.loadError = String(e?.message ?? e)
+                    return false
+                },
+            )
+            .then(ok => recover(jsonStorage, ok))
             .then(() => {
                 expire()
                 trim()

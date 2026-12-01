@@ -1,3 +1,5 @@
+import { callNativeMethod } from '@valenced/modules/native'
+
 /** 저장되는 로그 (디스코드를 다시 켜도 남는다) */
 export interface Entry {
     /** 채널 */
@@ -146,10 +148,13 @@ function ready(): boolean {
 
 /** 기다리던 저장을 지금 한다 (디스코드가 뒤로 갈 때: 그 뒤에 꺼지면 3초 기다리던 게 사라진다) */
 export function flush() {
-    if (!timer) return
-    clearTimeout(timer)
-    timer = undefined
-    if (ready()) writeNow()
+    if (timer) {
+        clearTimeout(timer)
+        timer = undefined
+        if (ready()) writeNow()
+    }
+    // 뒤로 갈 때 예비 사본도 바로 (그대로 꺼질 수 있다)
+    if (ready() && Date.now() - lastBackup > 10_000) backupSoon(true)
 }
 
 /** 플러그인이 꺼질 때: 기다리던 저장을 지금 하고, 그 뒤로는 아무것도 쓰지 않는다 */
@@ -262,7 +267,7 @@ let due = 0
 let ver = 0
 export const version = () => ver
 let notifyTimer: any
-export function save(now = false, delay = 1000) {
+export function save(now = false, delay = 2500) {
     ver++
     // 보고 있는 화면에 알리는 건 0.4초에 한 번만 (반응, 프로필 기록이 몰려 올 때 화면이 계속 다시 그려져 멈추지 않게)
     const notify = () => {
@@ -294,12 +299,87 @@ export function save(now = false, delay = 1000) {
     }, delay)
 }
 
+/** 디버그 로그용 저장 상태 */
+export const storeDiag: any = { writes: 0, lastWriteMs: 0, slowestWriteMs: 0, writeError: '', backups: 0, backupError: '', loadState: 'waiting', restored: '' }
+
+const NS = 'yumistra.everything-logger'
+let lastBackup = 0
+let backupTimer: any
+
+/** 예비 사본을 쓴다 (저장소 파일이 깨져도 되살릴 수 있게). 자주 쓰면 무거우니 1분에 한 번, 뒤로 갈 때는 바로 */
+export function backupSoon(now = false) {
+    if (!ready()) return
+    const run = () => {
+        backupTimer = undefined
+        if (!ready()) return
+        lastBackup = Date.now()
+        try {
+            const json = JSON.stringify(storage.cache)
+            Promise.resolve((callNativeMethod as any)(`${NS}.backupWrite`, [json]))
+                .then((r: any) => {
+                    storeDiag.backups++
+                    if (String(r).startsWith('error')) storeDiag.backupError = String(r)
+                })
+                .catch((e: any) => {
+                    storeDiag.backupError = String(e?.message ?? e)
+                })
+        } catch (e: any) {
+            storeDiag.backupError = String(e?.message ?? e)
+        }
+    }
+    if (now) {
+        clearTimeout(backupTimer)
+        return run()
+    }
+    if (backupTimer) return
+    backupTimer = setTimeout(run, Math.max(0, 60_000 - (Date.now() - lastBackup)))
+}
+
+const hasData = (c: any) => !!c && typeof c === 'object' && (Object.keys(c.logs ?? {}).length > 0 || Object.keys(c.settings ?? {}).length > 0 || (c.events ?? []).length > 0)
+
+/**
+ * 켤 때: 저장소를 못 읽었거나 (깨진 파일) 비어 있으면 예비 사본에서 되살린다.
+ * 저장소를 끝내 못 읽었으면 빈 저장소로라도 시작해서 설정 스위치가 멈춰 있지 않게 한다
+ */
+export async function recover(js: any, loaded: boolean) {
+    try {
+        const c = js?.cache
+        storeDiag.loadState = loaded ? (c && typeof c === 'object' ? 'ok' : 'empty') : 'failed'
+        if (hasData(c)) return
+        const raw = String((await (callNativeMethod as any)(`${NS}.backupRead`, [])) ?? '')
+        if (raw.length > 20) {
+            const data = JSON.parse(raw)
+            if (hasData(data) && !hasData(js?.cache)) {
+                js.cache = data
+                storeDiag.restored = `restored ${Object.keys(data.logs ?? {}).length} logs from backup`
+                save(true)
+                return
+            }
+        }
+        if (!js?.cache || typeof js.cache !== 'object') {
+            js.cache = {}
+            storeDiag.restored = 'started empty (storage could not be read, no backup)'
+        }
+    } catch (e: any) {
+        storeDiag.restored = `restore failed, ${e?.message ?? e}`
+        if (js && (!js.cache || typeof js.cache !== 'object')) js.cache = {}
+    }
+}
+
 function writeNow() {
     if (!ready()) return
     const s = storage
+    const t0 = Date.now()
     try {
         s.set({ ...s.cache, logs: logs(), gone: gone(), seen: seen(), notes: notes(), events: events(), profiles: profiles(), settings: settings() }, true)
-    } catch {}
+        storeDiag.writes++
+    } catch (e: any) {
+        storeDiag.writeError = String(e?.message ?? e)
+    }
+    const ms = Date.now() - t0
+    storeDiag.lastWriteMs = ms
+    if (ms > storeDiag.slowestWriteMs) storeDiag.slowestWriteMs = ms
+    backupSoon()
 }
 
 export const keepMs = () => Math.max(1, settings().keepHours) * 3600_000

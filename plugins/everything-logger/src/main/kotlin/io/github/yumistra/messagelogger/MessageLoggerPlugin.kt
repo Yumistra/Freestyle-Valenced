@@ -34,6 +34,10 @@ private object Hooks {
             scope.registerNativeMethod("yumistra.everything-logger.companion", CompanionSend)
             scope.registerNativeMethod("yumistra.everything-logger.openLink", OpenLink)
             scope.registerNativeMethod("yumistra.everything-logger.companionStatus", CompanionRead)
+            Backup.dir = scope.storageDir
+            scope.registerNativeMethod("yumistra.everything-logger.backupWrite", BackupWrite)
+            scope.registerNativeMethod("yumistra.everything-logger.backupRead", BackupRead)
+            scope.registerNativeMethod("yumistra.everything-logger.backupInfo", BackupInfo)
             Migrate.dir = scope.storageDir
             scope.registerNativeMethod("yumistra.everything-logger.migrate", RunMigrate)
             Extras.companionFile = java.io.File(scope.storageDir, "companion.jsonl")
