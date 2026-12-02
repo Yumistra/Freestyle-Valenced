@@ -255,7 +255,14 @@ function wrapFastRenderItem(orig: any, sv: any, reveal: boolean) {
     let w = bySv.get(svKey)
     if (!w) {
         w = function (this: unknown, section: any, row: any) {
-            const el = orig.apply(this, arguments as any)
+            let el: any
+            try {
+                el = orig.apply(this, arguments as any)
+            } catch (e) {
+                // 디스코드의 줄 그리기가 스스로 실패하는 일이 있다 (시트 안 목록). 그대로 던지면 화면 전체가 오류 화면이 되니 그 줄만 비운다
+                report('lists', e)
+                return null
+            }
             try {
                 if (!el || !active('lists')) return el
                 return createElement(CaskCell, { key: `${section}:${row}`, scrolled: movedRecently(sv), reveal, index: typeof row === 'number' ? row : 0 }, el)

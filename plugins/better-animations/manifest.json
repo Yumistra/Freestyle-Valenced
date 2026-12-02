@@ -5,7 +5,7 @@
 	"description": "Animations everywhere, or none at all.",
 	"author": "Yumistra",
 	"icon": "MagicWandIcon",
-	"version": "1.0.32",
+	"version": "1.0.33",
 	"dependencies": {
 		"valenced.api": {},
 		"discord": {}
