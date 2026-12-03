@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, FlatList, KeyboardAvoidingView, Modal, Pressable, TextInput, View } from 'react-native'
 import {
     checkPublicKey,
+    controlSender,
     hex,
     identityFromSecret,
     MAX_TEXT_BYTES,
@@ -181,9 +182,9 @@ async function contactKey(peer: string): Promise<{ me: Identity; peerPub: Uint8A
 }
 
 async function sendControl(channelId: string, peer: string, c: Omit<Control, 'v' | 'from' | 'to' | 'ch' | 'ts'>) {
-    const { stat } = await contactKey(peer)
+    const { stat, me: mine } = await contactKey(peer)
     try {
-        const wire = sealControl(stat, { v: 1, from: me()!, to: peer, ch: channelId, ts: Date.now(), ...c } as Control, await randomBytes(24))
+        const wire = sealControl(stat, mine.publicKey, { v: 1, from: me()!, to: peer, ch: channelId, ts: Date.now(), ...c } as Control, await randomBytes(24))
         await sendRaw(channelId, wire)
     } finally {
         stat.fill(0)
@@ -235,7 +236,11 @@ async function startOrAccept(channelId: string) {
     const inv = incoming.get(channelId)
     if (inv && inv.expires > Date.now()) return accept(channelId)
     const c = contacts()[peer]
-    if (!c) return toast('Type /private-pair first, then /private-start when they have paired too.')
+    if (!c) {
+        // 상대 열쇠를 아직 모르면 내 열쇠부터 보내고, 상대가 답하면 다시 시작하게 한다
+        await sendHello(channelId)
+        return toast('Sent your key. Run /private-start again once they have Private Chat and their key arrives.')
+    }
     const kp = nacl.box.keyPair.fromSecretKey(await randomBytes(32))
     const sid = hex(await randomBytes(16))
     outgoing.get(channelId)?.eSecret.fill(0)
@@ -285,7 +290,25 @@ async function stop(channelId: string, tell = true) {
 async function onControl(channelId: string, author: string, wire: string) {
     if (author === me()) return
     const peer = peerOf(channelId)
-    if (peer !== author || !contacts()[peer]) return
+    if (peer !== author) return
+    // 아직 짝을 안 맺었으면 신호에 실린 공개키로 맺는다 (확인 전 상태). 이미 다른 열쇠를 알고 있으면 바꾸지 않는다
+    const sender = controlSender(wire)
+    if (!sender) return
+    const known = contacts()[peer]
+    if (!known) {
+        try {
+            checkPublicKey(await myIdentity(), sender)
+        } catch {
+            return
+        }
+        setContact(peer, { pub: hex(sender), verified: false })
+    } else if (known.pub !== hex(sender)) {
+        if (known.changed !== hex(sender)) {
+            setContact(peer, { ...known, changed: hex(sender) })
+            Alert.alert('Private Chat', `${userName(peer)}'s key changed. Check it in Private Chat settings before you trust it.`)
+        }
+        return
+    }
     const { stat } = await contactKey(peer)
     let c: Control | null
     try {
@@ -586,6 +609,13 @@ function SettingsPage() {
     )
 }
 
+/** 채팅에 보일 짧은 표시 */
+function label(content: string): string {
+    if (content.startsWith(PREFIX.hello)) return '-# 🔑 Shared a Private Chat key'
+    if (content.startsWith(PREFIX.message)) return '-# 🔒 Encrypted message, open it with /private-open'
+    return '-# 🔒 Private Chat signal'
+}
+
 // ── 시작 ────────────────────────────────────────────────────────────────
 export default plugin({
     jsonStorage: { load: true, default: { contacts: {} } },
@@ -601,6 +631,8 @@ export default plugin({
                     const ch: string = m?.channel_id ?? p?.channelId
                     const author: string = m?.author?.id
                     if (typeof content !== 'string' || !content.startsWith('🔐PC') || !ch || !author) return p
+                    // 채팅에는 긴 암호문 대신 짧은 표시만 (원문은 위에서 잡아 두었다)
+                    m.content = label(content)
                     // 디스코드가 처리를 마친 뒤에
                     Promise.resolve().then(() => {
                         const run = content.startsWith(PREFIX.hello)
@@ -612,6 +644,16 @@ export default plugin({
                                 : null
                         run?.catch?.(() => {})
                     })
+                } catch {}
+                return p
+            }) as any,
+        )
+
+        // 불러온 옛 메시지도 짧은 표시로
+        cleanup(
+            onFluxEventDispatched('LOAD_MESSAGES_SUCCESS', (p: any) => {
+                try {
+                    for (const m of p?.messages ?? []) if (typeof m?.content === 'string' && m.content.startsWith('🔐PC')) m.content = label(m.content)
                 } catch {}
                 return p
             }) as any,

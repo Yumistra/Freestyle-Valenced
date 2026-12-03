@@ -10,7 +10,7 @@ import nacl from 'tweetnacl'
  * 메시지: 순번 (같은 메시지를 다시 보내는 공격을 막는다) + 길이 + 글 + 64 바이트 단위 채우기 (길이를 숨긴다).
  */
 
-export const PREFIX = { hello: '🔐PCH1:', control: '🔐PCC1:', message: '🔐PCM1:' }
+export const PREFIX = { hello: '🔐PCH1:', control: '🔐PCC2:', message: '🔐PCM1:' }
 
 // ── 바이트 도구 ─────────────────────────────────────────────────────────
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
@@ -183,14 +183,25 @@ export interface Control {
     epk?: string
 }
 
-export function sealControl(key: Uint8Array, c: Control, nonce: Uint8Array): string {
+/** 신호에는 보낸 사람의 신원 공개키를 같이 싣는다: 짝 맺기 전에 요청이 와도 바로 알아볼 수 있게 (안전 번호로 나중에 확인) */
+export function sealControl(key: Uint8Array, myPub: Uint8Array, c: Control, nonce: Uint8Array): string {
     const box = nacl.secretbox(utf8(JSON.stringify(c)), nonce, key)
-    return PREFIX.control + b64(concat(nonce, box))
+    return PREFIX.control + b64(myPub) + '.' + b64(concat(nonce, box))
+}
+
+/** 신호에 실린 보낸 사람 공개키 */
+export function controlSender(wire: string): Uint8Array | null {
+    try {
+        const pub = unb64(wire.slice(PREFIX.control.length).split('.')[0])
+        return pub.length === 32 ? pub : null
+    } catch {
+        return null
+    }
 }
 
 export function openControl(key: Uint8Array, wire: string): Control | null {
     try {
-        const data = unb64(wire.slice(PREFIX.control.length))
+        const data = unb64(wire.slice(PREFIX.control.length).split('.')[1] ?? '')
         if (data.length < 24 + 16) return null
         const plain = nacl.secretbox.open(data.subarray(24), data.subarray(0, 24), key)
         if (!plain) return null
