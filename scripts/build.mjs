@@ -239,8 +239,16 @@ async function buildPlugin(name) {
         // 임시 폴더에서 묶어도 저장소의 npm 패키지 (tweetnacl 등) 를 찾게
         nodePaths: [join(process.cwd(), 'node_modules')],
         mainFields: ['main', 'module'],
-        // tweetnacl 은 node 에서만 crypto 를 찾는다 (Hermes 에는 require 가 없어서 그 길로 안 간다)
-        external: ['crypto'],
+        // tweetnacl 은 node 의 crypto 를 찾는데, 디스코드 안에는 다른 require (Metro) 가 있어서 부르면 터진다. 빈 모듈로 바꾼다
+        plugins: [
+            {
+                name: 'empty-node-builtins',
+                setup(b) {
+                    b.onResolve({ filter: /^(crypto|buffer)$/ }, a => ({ path: a.path, namespace: 'empty' }))
+                    b.onLoad({ filter: /.*/, namespace: 'empty' }, () => ({ contents: 'module.exports = {}', loader: 'js' }))
+                },
+            },
+        ],
         target: 'es5',
         minify: true,
         legalComments: 'none',
