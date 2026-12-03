@@ -10,7 +10,7 @@ package io.github.yumistra.voicechanger
  *
  * 프레임 1024, 4 배 겹침: 지연은 약 16 ms (48 kHz).
  */
-internal class Vocoder(private val sr: Int, private val pitch: Float, private val formant: Float) {
+internal class Vocoder(private val sr: Int, private val pitch: Float, private val formant: Float, eqDb: ((Float) -> Float)? = null) {
     private val n = 1024
     private val hop = n / 4
     private val half = n / 2
@@ -39,6 +39,8 @@ internal class Vocoder(private val sr: Int, private val pitch: Float, private va
     private val makeup = (if (pitch == 1f && formant == 1f) 1f else 1.6f) / 1.5f
     private val expct = (2.0 * Math.PI * hop / n).toFloat()
     private val binHz = sr.toFloat() / n
+    /** 배운 목소리의 소리 모양 차이 (칸마다 곱할 값) */
+    private val eq: FloatArray? = eqDb?.let { f -> FloatArray(half + 1) { k -> Math.pow(10.0, f(k * binHz) / 20.0).toFloat() } }
 
     fun run(x: Float): Float {
         inFifo[rover] = x
@@ -101,7 +103,7 @@ internal class Vocoder(private val sr: Int, private val pitch: Float, private va
             val src = k / formant
             val i0 = src.toInt()
             val e = if (i0 >= half) env[half] else env[i0] + (env[i0 + 1] - env[i0]) * (src - i0)
-            val m = sMag[k] * e
+            val m = sMag[k] * e * (eq?.get(k) ?: 1f)
             eOut += m.toDouble() * m
         }
         val gain = if (eOut > 1e-12) Math.sqrt(eIn / eOut).toFloat().coerceIn(0.25f, 4f) else 1f
@@ -109,7 +111,7 @@ internal class Vocoder(private val sr: Int, private val pitch: Float, private va
             val src = k / formant
             val i0 = src.toInt()
             val e = if (i0 >= half) env[half] else env[i0] + (env[i0 + 1] - env[i0]) * (src - i0)
-            val m = sMag[k] * e * gain
+            val m = sMag[k] * e * gain * (eq?.get(k) ?: 1f)
             var d = sFreq[k] - k * binHz
             d /= binHz
             d = (2.0 * Math.PI * d / osamp).toFloat()

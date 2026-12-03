@@ -7,7 +7,7 @@ import { instead } from '@valenced/patcher'
 import { getModules, lookupModule, lookupModules } from '@valenced/modules/finders'
 import { withProps } from '@valenced/modules/finders/filters'
 import { Children, cloneElement, createElement, isValidElement, useEffect, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { NativeModules, ScrollView, View } from 'react-native'
 import { Dial, DialButton } from './dial'
 
 /**
@@ -28,6 +28,7 @@ const VOICES: Array<{ id: string; label: string; short: string }> = [
     { id: 'l', label: 'L voice (Death Note)', short: 'L' },
     { id: 'bad', label: 'BAD VOICE (loud, cheap mic)', short: 'BAD' },
     { id: 'custom', label: 'Custom (your own pitch and tone)', short: 'Custom' },
+    { id: 'learned', label: 'Learned voice (from a clip)', short: 'Learned' },
 ]
 
 let storage: any
@@ -79,6 +80,71 @@ function CustomControls() {
     )
 }
 
+/** 목소리 배우기: 바꾸고 싶은 목소리 파일 고르기, 내 목소리 녹음 */
+function LearnControls() {
+    const { Text, Button } = Design as any
+    const [info, setInfo] = useState<any>({})
+    const [busy, setBusy] = useState('')
+    const parse = (r: any) => (typeof r === 'string' ? JSON.parse(r || '{}') : (r ?? {}))
+    useEffect(() => {
+        native('learnInfo')
+            .then(r => setInfo(parse(r)))
+            .catch(() => {})
+    }, [])
+    const done = (r: any) => {
+        const o = parse(r)
+        if (o.error) toast(o.error)
+        else {
+            setInfo(o)
+            send()
+        }
+    }
+    const pickClip = async () => {
+        try {
+            const picker: any = (NativeModules as any)?.RNDocumentPicker
+            if (typeof picker?.pick !== 'function') return toast('No file picker')
+            const res: any = await picker.pick({ type: ['audio/*', 'video/*'], allowMultiSelection: false, copyTo: 'cachesDirectory', mode: 'import' })
+            const f = Array.isArray(res) ? res[0] : res
+            const path = String(f?.fileCopyUri ?? '')
+            if (!path) return
+            setBusy('Learning the clip…')
+            done(await native('learnTarget', [path]))
+        } catch (e: any) {
+            if (!String(e?.code ?? e?.message ?? e).includes('CANCEL')) toast(String(e?.message ?? e))
+        } finally {
+            setBusy('')
+        }
+    }
+    const recordMe = async () => {
+        setBusy('Recording, keep talking for 6 seconds…')
+        try {
+            done(await native('learnMe', [6]))
+        } catch (e: any) {
+            toast(String(e?.message ?? e))
+        } finally {
+            setBusy('')
+        }
+    }
+    const line = busy
+        ? busy
+        : [
+              info.targetHz ? `Clip ${info.targetHz} Hz` : 'No clip yet',
+              info.meHz ? `you ${info.meHz} Hz` : 'your voice not recorded',
+              info.pitch ? `pitch x${Number(info.pitch).toFixed(2)}, tone x${Number(info.tone).toFixed(2)}` : '',
+          ]
+              .filter(Boolean)
+              .join(', ')
+    return (
+        <View style={{ gap: 10 }}>
+            <Button text="Pick a voice clip" variant="secondary" disabled={!!busy} onPress={pickClip} />
+            <Button text="Record my voice" variant="secondary" disabled={!!busy} onPress={recordMe} />
+            <Text variant="text-sm/medium" color="text-muted">
+                {line}
+            </Text>
+        </View>
+    )
+}
+
 function SettingsPage() {
     storage?.use?.()
     const { Text, Button } = Design as any
@@ -111,6 +177,7 @@ function SettingsPage() {
             </View>
             <Dial voices={VOICES} value={voice()} onChange={pick} />
             {voice() === 'custom' ? <CustomControls /> : null}
+            {voice() === 'learned' ? <LearnControls /> : null}
             <View style={{ gap: 4 }}>
                 <Text variant="heading-sm/bold">Test status</Text>
                 <Text variant="text-sm/medium" color="text-muted">

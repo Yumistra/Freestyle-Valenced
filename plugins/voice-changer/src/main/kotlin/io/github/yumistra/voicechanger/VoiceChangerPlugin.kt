@@ -116,6 +116,7 @@ internal class Chain(val kind: String, sr: Int) {
         // L (데스노트) 의 음성 변조기: 아주 낮고 결이 큰, 기계로 바꾼 목소리
         "l" -> Vocoder(sr, 0.66f, 0.78f)
         "custom" -> Vocoder(sr, Math.pow(2.0, customPitch / 12.0).toFloat(), Math.pow(2.0, customFormant / 12.0).toFloat())
+        "learned" -> learnedVocoder(sr)
         else -> null
     }
     private var t = 0.0
@@ -176,6 +177,8 @@ private val states = WeakHashMap<AudioRecord, State>()
 private fun stateOf(rec: AudioRecord): State? {
     val kind = voice
     if (kind == "off") return null
+    // 내 목소리를 배우려고 녹음하는 중이면 바꾸지 않는다
+    if (rec === learnRec) return null
     val sr = try { rec.sampleRate } catch (_: Throwable) { 48000 }
     val ch = try { rec.channelCount } catch (_: Throwable) { 1 }
     synchronized(states) {
@@ -324,7 +327,7 @@ val voiceChangerPlugin = plugin {
         }
 
         registerNativeMethod("${manifest.id}.set") { args ->
-            val v = (args.getOrNull(0) as? String)?.takeIf { it in setOf("off", "girl", "deep", "baby", "mommy", "l", "bad", "custom") } ?: "off"
+            val v = (args.getOrNull(0) as? String)?.takeIf { it in setOf("off", "girl", "deep", "baby", "mommy", "l", "bad", "custom", "learned") } ?: "off"
             customPitch = ((args.getOrNull(1) as? Number)?.toDouble() ?: 0.0).coerceIn(-12.0, 12.0)
             customFormant = ((args.getOrNull(2) as? Number)?.toDouble() ?: 0.0).coerceIn(-12.0, 12.0)
             voice = v
@@ -337,6 +340,11 @@ val voiceChangerPlugin = plugin {
             val kind = (args.getOrNull(1) as? String) ?: voice
             processVoiceFile(path, kind)
         }
+        // 목소리 배우기: 바꾸고 싶은 목소리 파일, 내 목소리 녹음
+        Learn.dir = storageDir
+        registerNativeMethod("${manifest.id}.learnTarget") { args -> Learn.target(args.getOrNull(0) as? String ?: "") }
+        registerNativeMethod("${manifest.id}.learnMe") { args -> Learn.me(((args.getOrNull(0) as? Number)?.toInt() ?: 6).coerceIn(3, 15)) }
+        registerNativeMethod("${manifest.id}.learnInfo") { Learn.info() }
         registerNativeMethod("${manifest.id}.status") {
             JSONObject()
                 .put("voice", voice)
