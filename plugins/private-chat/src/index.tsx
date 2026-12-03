@@ -7,7 +7,7 @@ import { withProps } from '@valenced/modules/finders/filters'
 import { instead } from '@valenced/patcher'
 import Page from '@valenced/components/Page'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Dimensions, FlatList, Image, Keyboard, Modal, Pressable, StatusBar, TextInput, View } from 'react-native'
+import { Alert, BackHandler, FlatList, Image, Keyboard, Pressable, StatusBar, TextInput, View } from 'react-native'
 import { Tokens } from '@valenced/discord/common/tokens'
 import { ReactNativeSafeAreaContext } from '@valenced/externals/react-native-safe-area-context'
 import { lookupGeneratedIconComponent } from '@valenced/utils/discord'
@@ -411,7 +411,7 @@ function closeView() {
     try {
         Keyboard.dismiss()
     } catch {}
-    // 창을 닫는 건 Modal 의 visible 로 한다 (시트만 내리면 Modal 이 남아 있었다)
+    // 창은 따로 띄우지 않고 디스코드 화면 위 시트 자리에 그린다. 숨기고 시트도 내려서 아무것도 남기지 않는다
     viewChannel = null
     // 창을 올려 둔 시트도 확실히 내린다 (남아 있으면 투명한 막이 되어 디스코드 입력칸을 눌러도 반응이 없다)
     const A: any = ActionSheetActionCreators
@@ -525,6 +525,15 @@ function PrivateView({ channelId }: { channelId: string }) {
     // 두 가지로 재서 더 큰 쪽: 키보드 높이에서 창이 줄어든 만큼 뺀 값, 창 아래 끝에서 키보드 윗변까지
     const kbPad = kb > 0 ? Math.max(kb - shrunk, kbTop > 0 && rootH > 0 ? rootH - kbTop : 0, 0) + 8 : insets.bottom
     const visible = viewChannel === channelId
+    // 뒤로 가기 동작으로 닫기 (따로 창을 띄우지 않고 디스코드 화면 위에 그려서 직접 받는다)
+    useEffect(() => {
+        if (!visible) return
+        const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+            closeView()
+            return true
+        })
+        return () => sub.remove()
+    }, [visible])
     useEffect(() => {
         native('secure', [visible]).catch(() => {})
         return () => void native('secure', [false]).catch(() => {})
@@ -580,7 +589,7 @@ function PrivateView({ channelId }: { channelId: string }) {
     )
 
     return (
-        <Modal visible={visible} transparent={false} animationType="slide" onRequestClose={hide} statusBarTranslucent>
+        <View pointerEvents={visible ? 'auto' : 'none'} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999, elevation: 50, opacity: visible ? 1 : 0 }}>
             <View style={{ flex: 1, backgroundColor: C.bg }} onLayout={(e: any) => setRootH(e.nativeEvent.layout.height)}>
                 {/* 디스코드 채널 머리줄 */}
                 <View style={{ paddingTop: top, backgroundColor: C.bg, borderBottomWidth: 1, borderColor: C.border }}>
@@ -682,7 +691,7 @@ function PrivateView({ channelId }: { channelId: string }) {
                     </Pressable>
                 </View>
             </View>
-        </Modal>
+        </View>
     )
 }
 
