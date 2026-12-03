@@ -236,6 +236,11 @@ async function buildPlugin(name) {
         format: 'iife',
         globalName: '__valencedPlugin',
         platform: 'neutral',
+        // 임시 폴더에서 묶어도 저장소의 npm 패키지 (tweetnacl 등) 를 찾게
+        nodePaths: [join(process.cwd(), 'node_modules')],
+        mainFields: ['main', 'module'],
+        // tweetnacl 은 node 에서만 crypto 를 찾는다 (Hermes 에는 require 가 없어서 그 길로 안 간다)
+        external: ['crypto'],
         target: 'es5',
         minify: true,
         legalComments: 'none',
