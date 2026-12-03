@@ -50,7 +50,13 @@ const userName = (id: string) => {
     const u = S().UserStore?.getUser?.(id)
     return u?.globalName ?? u?.global_name ?? u?.username ?? id
 }
-const toast = (content: string) => (ToastActionCreators as any)?.open?.({ key: `pc-${Date.now()}`, content })
+let toastSeq = 0
+/** 디스코드 알림: open(키, { text }) (예전처럼 객체 하나만 넘기면 디스코드 알림 화면이 멈춘다) */
+const toast = (text: string) => {
+    try {
+        ;(ToastActionCreators as any)?.open?.(`pc-${Date.now()}-${toastSeq++}`, { text })
+    } catch {}
+}
 
 /** 1:1 DM 의 상대 (그룹 DM, 서버 채널은 안 된다) */
 function peerOf(channelId: string): string | null {

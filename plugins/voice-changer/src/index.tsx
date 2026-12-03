@@ -33,7 +33,13 @@ const VOICES: Array<{ id: string; label: string; short: string }> = [
 
 let storage: any
 const voice = (): string => storage?.cache?.voice ?? 'off'
-const toast = (content: string) => (ToastActionCreators as any)?.open?.({ key: `vc-${Date.now()}`, content })
+let toastSeq = 0
+/** 디스코드 알림: open(키, { text }) (예전처럼 객체 하나만 넘기면 디스코드 알림 화면이 멈춘다) */
+const toast = (text: string) => {
+    try {
+        ;(ToastActionCreators as any)?.open?.(`vc-${Date.now()}-${toastSeq++}`, { text })
+    } catch {}
+}
 const customPitch = (): number => storage?.cache?.pitch ?? 6
 const customTone = (): number => storage?.cache?.tone ?? 3
 const send = () => native('set', [voice(), customPitch(), customTone()]).catch(() => {})
