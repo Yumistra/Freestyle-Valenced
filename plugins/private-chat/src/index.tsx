@@ -395,6 +395,7 @@ async function sendPrivate(channelId: string, text: string) {
 
 // ── 비밀 대화 화면 ──────────────────────────────────────────────────────
 const SHEET = 'yumistra-private-chat'
+let inputRef: any = null
 let viewChannel: string | null = null
 
 function openView(channelId: string) {
@@ -403,6 +404,13 @@ function openView(channelId: string) {
     emit()
 }
 function closeView() {
+    // 비밀 입력칸이 키보드를 쥔 채로 창이 숨으면 디스코드 입력칸을 눌러도 키보드가 안 뜬다. 먼저 놓는다
+    try {
+        inputRef?.blur?.()
+    } catch {}
+    try {
+        Keyboard.dismiss()
+    } catch {}
     // 창을 닫는 건 Modal 의 visible 로 한다 (시트만 내리면 Modal 이 남아 있었다)
     viewChannel = null
     // 창을 올려 둔 시트도 확실히 내린다 (남아 있으면 투명한 막이 되어 디스코드 입력칸을 눌러도 반응이 없다)
@@ -499,9 +507,13 @@ function PrivateView({ channelId }: { channelId: string }) {
     // 키보드: 창이 키보드만큼 줄어드는 폰과 안 줄어드는 폰이 있다. 창 높이가 줄어든 만큼은 빼고, 모자란 만큼만 직접 올린다
     const [kb, setKb] = useState(0)
     const [rootH, setRootH] = useState(0)
+    const [kbTop, setKbTop] = useState(0)
     const baseH = useRef(0)
     useEffect(() => {
-        const show = Keyboard.addListener('keyboardDidShow', (e: any) => setKb(e?.endCoordinates?.height ?? 0))
+        const show = Keyboard.addListener('keyboardDidShow', (e: any) => {
+            setKb(e?.endCoordinates?.height ?? 0)
+            setKbTop(e?.endCoordinates?.screenY ?? 0)
+        })
         const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0))
         return () => {
             show.remove()
@@ -510,7 +522,8 @@ function PrivateView({ channelId }: { channelId: string }) {
     }, [])
     if (kb === 0 && rootH > 0) baseH.current = rootH
     const shrunk = baseH.current > 0 && rootH > 0 ? Math.max(0, baseH.current - rootH) : 0
-    const kbPad = kb > 0 ? Math.max(0, kb - shrunk) + 6 : insets.bottom
+    // 두 가지로 재서 더 큰 쪽: 키보드 높이에서 창이 줄어든 만큼 뺀 값, 창 아래 끝에서 키보드 윗변까지
+    const kbPad = kb > 0 ? Math.max(kb - shrunk, kbTop > 0 && rootH > 0 ? rootH - kbTop : 0, 0) + 8 : insets.bottom
     const visible = viewChannel === channelId
     useEffect(() => {
         native('secure', [visible]).catch(() => {})
@@ -642,6 +655,9 @@ function PrivateView({ channelId }: { channelId: string }) {
                     <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: C.input, borderRadius: 22, paddingLeft: 14, paddingRight: 6, minHeight: 44 }}>
                         {Lock ? <Lock size="xs" color={C.muted} /> : null}
                         <TextInput
+                            ref={(r: any) => {
+                                inputRef = r
+                            }}
                             value={draft}
                             onChangeText={setDraft}
                             editable={!!s}
