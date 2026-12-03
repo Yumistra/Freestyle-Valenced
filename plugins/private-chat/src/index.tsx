@@ -403,7 +403,7 @@ function openView(channelId: string) {
     emit()
 }
 function closeView() {
-    if (!viewChannel) return
+    // 창을 닫는 건 Modal 의 visible 로 한다 (시트만 내리면 Modal 이 남아 있었다)
     viewChannel = null
     try {
         ;(ActionSheetActionCreators as any).hideActionSheet?.(SHEET)
@@ -508,10 +508,11 @@ function PrivateView({ channelId }: { channelId: string }) {
         }
     }, [])
     const kbPad = kb > 0 ? kb : insets.bottom
+    const visible = viewChannel === channelId
     useEffect(() => {
-        native('secure', [true]).catch(() => {})
+        native('secure', [visible]).catch(() => {})
         return () => void native('secure', [false]).catch(() => {})
-    }, [])
+    }, [visible])
     const s = sessions.get(channelId)
     const peer = s?.peer ?? peerOf(channelId) ?? ''
     const mine = me() ?? ''
@@ -563,7 +564,7 @@ function PrivateView({ channelId }: { channelId: string }) {
     )
 
     return (
-        <Modal visible transparent={false} animationType="slide" onRequestClose={hide} statusBarTranslucent>
+        <Modal visible={visible} transparent={false} animationType="slide" onRequestClose={hide} statusBarTranslucent>
             <View style={{ flex: 1, backgroundColor: C.bg }}>
                 {/* 디스코드 채널 머리줄 */}
                 <View style={{ paddingTop: top, backgroundColor: C.bg, borderBottomWidth: 1, borderColor: C.border }}>
