@@ -3,6 +3,7 @@ import { Design } from '@valenced/discord/design'
 import { onFluxEventDispatched, Stores } from '@valenced/discord/flux'
 import { callNativeMethod } from '@valenced/modules/native'
 import { getModules, lookupModule } from '@valenced/modules/finders'
+import { getModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { withProps } from '@valenced/modules/finders/filters'
 import { instead } from '@valenced/patcher'
 import Page from '@valenced/components/Page'
@@ -398,10 +399,42 @@ const SHEET = 'yumistra-private-chat'
 let inputRef: any = null
 let viewChannel: string | null = null
 
+/** 디스코드 토스트 자리 (앱 맨 위) 에 그린다: 시트로 띄우면 디스코드가 "시트가 열려 있다" 고 보고 입력칸을 막았다 */
+let hostReady = false
 function openView(channelId: string) {
     viewChannel = channelId
-    ;(ActionSheetActionCreators as any).openLazy(Promise.resolve({ default: PrivateView }), SHEET, { channelId })
+    if (!hostReady) (ActionSheetActionCreators as any).openLazy(Promise.resolve({ default: PrivateView }), SHEET, { channelId })
     emit()
+}
+
+function Host() {
+    useTick()
+    return viewChannel ? <PrivateView key={viewChannel} channelId={viewChannel} /> : null
+}
+
+const TOAST_PATH = 'modules/toast/native/AppToastContainer.tsx'
+function patchHost(cleanup: (...f: any[]) => void) {
+    const patch = (mod: any) => {
+        if (typeof mod?.default !== 'function' || mod.__pcHost) return
+        mod.__pcHost = true
+        hostReady = true
+        cleanup(
+            instead(mod, 'default', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+                const out = orig.apply(this, args)
+                return (
+                    <>
+                        {out}
+                        <Host />
+                    </>
+                )
+            }) as any,
+            () => {
+                mod.__pcHost = false
+                hostReady = false
+            },
+        )
+    }
+    cleanup(getModuleWithImportedPath(TOAST_PATH, (m: any) => m && patch(m)) as any)
 }
 function closeView() {
     // 비밀 입력칸이 키보드를 쥔 채로 창이 숨으면 디스코드 입력칸을 눌러도 키보드가 안 뜬다. 먼저 놓는다
@@ -414,13 +447,15 @@ function closeView() {
     // 창은 따로 띄우지 않고 디스코드 화면 위 시트 자리에 그린다. 숨기고 시트도 내려서 아무것도 남기지 않는다
     viewChannel = null
     // 창을 올려 둔 시트도 확실히 내린다 (남아 있으면 투명한 막이 되어 디스코드 입력칸을 눌러도 반응이 없다)
-    const A: any = ActionSheetActionCreators
-    try {
-        A.hideActionSheet?.(SHEET)
-    } catch {}
-    try {
-        A.hideActionSheet?.()
-    } catch {}
+    if (!hostReady) {
+        const A: any = ActionSheetActionCreators
+        try {
+            A.hideActionSheet?.(SHEET)
+        } catch {}
+        try {
+            A.hideActionSheet?.()
+        } catch {}
+    }
     native('secure', [false]).catch(() => {})
     emit()
 }
@@ -816,6 +851,9 @@ export default plugin({
     jsonStorage: { load: true, default: { contacts: {} } },
     start({ cleanup, jsonStorage }: any) {
         storage = jsonStorage
+        try {
+            patchHost(cleanup)
+        } catch {}
 
         // 들어오는 Private Chat 메시지 (DM 만)
         cleanup(
