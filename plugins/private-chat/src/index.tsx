@@ -405,8 +405,13 @@ function openView(channelId: string) {
 function closeView() {
     // 창을 닫는 건 Modal 의 visible 로 한다 (시트만 내리면 Modal 이 남아 있었다)
     viewChannel = null
+    // 창을 올려 둔 시트도 확실히 내린다 (남아 있으면 투명한 막이 되어 디스코드 입력칸을 눌러도 반응이 없다)
+    const A: any = ActionSheetActionCreators
     try {
-        ;(ActionSheetActionCreators as any).hideActionSheet?.(SHEET)
+        A.hideActionSheet?.(SHEET)
+    } catch {}
+    try {
+        A.hideActionSheet?.()
     } catch {}
     native('secure', [false]).catch(() => {})
     emit()
@@ -491,23 +496,21 @@ function PrivateView({ channelId }: { channelId: string }) {
     const [draft, setDraft] = useState('')
     const [busy, setBusy] = useState(false)
     const list = useRef<any>(null)
-    // 키보드: 창이 저절로 줄어들지 않는 폰도 있어서 키보드 높이만큼 직접 올린다 (줄어드는 폰은 높이가 0 으로 온다)
+    // 키보드: 창이 키보드만큼 줄어드는 폰과 안 줄어드는 폰이 있다. 창 높이가 줄어든 만큼은 빼고, 모자란 만큼만 직접 올린다
     const [kb, setKb] = useState(0)
+    const [rootH, setRootH] = useState(0)
+    const baseH = useRef(0)
     useEffect(() => {
-        const win = Dimensions.get('window').height
-        const show = Keyboard.addListener('keyboardDidShow', (e: any) => {
-            const h = e?.endCoordinates?.height ?? 0
-            const y = e?.endCoordinates?.screenY ?? win
-            // 창이 이미 줄었으면 (키보드 위까지만 창) 따로 올릴 필요가 없다
-            setKb(y >= Dimensions.get('window').height - 4 ? 0 : h)
-        })
+        const show = Keyboard.addListener('keyboardDidShow', (e: any) => setKb(e?.endCoordinates?.height ?? 0))
         const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0))
         return () => {
             show.remove()
             hide.remove()
         }
     }, [])
-    const kbPad = kb > 0 ? kb : insets.bottom
+    if (kb === 0 && rootH > 0) baseH.current = rootH
+    const shrunk = baseH.current > 0 && rootH > 0 ? Math.max(0, baseH.current - rootH) : 0
+    const kbPad = kb > 0 ? Math.max(0, kb - shrunk) + 6 : insets.bottom
     const visible = viewChannel === channelId
     useEffect(() => {
         native('secure', [visible]).catch(() => {})
@@ -565,7 +568,7 @@ function PrivateView({ channelId }: { channelId: string }) {
 
     return (
         <Modal visible={visible} transparent={false} animationType="slide" onRequestClose={hide} statusBarTranslucent>
-            <View style={{ flex: 1, backgroundColor: C.bg }}>
+            <View style={{ flex: 1, backgroundColor: C.bg }} onLayout={(e: any) => setRootH(e.nativeEvent.layout.height)}>
                 {/* 디스코드 채널 머리줄 */}
                 <View style={{ paddingTop: top, backgroundColor: C.bg, borderBottomWidth: 1, borderColor: C.border }}>
                     <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 8 }}>
