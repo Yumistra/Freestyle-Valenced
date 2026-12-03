@@ -7,8 +7,9 @@ import { withProps } from '@valenced/modules/finders/filters'
 import { instead } from '@valenced/patcher'
 import Page from '@valenced/components/Page'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, FlatList, Image, KeyboardAvoidingView, Modal, Pressable, StatusBar, TextInput, View } from 'react-native'
+import { Alert, Dimensions, FlatList, Image, Keyboard, Modal, Pressable, StatusBar, TextInput, View } from 'react-native'
 import { Tokens } from '@valenced/discord/common/tokens'
+import { ReactNativeSafeAreaContext } from '@valenced/externals/react-native-safe-area-context'
 import { lookupGeneratedIconComponent } from '@valenced/utils/discord'
 import {
     checkPublicKey,
@@ -469,13 +470,44 @@ function Avatar({ id, size }: { id: string; size: number }) {
     )
 }
 
+/** 화면 가장자리 여백 (상태 표시줄, 아래 내비게이션 막대). 이 창은 화면 전체를 덮어서 직접 비켜야 한다 */
+function useInsets(): { top: number; bottom: number } {
+    const SA: any = ReactNativeSafeAreaContext
+    let v: any = null
+    try {
+        v = SA?.useSafeAreaInsets?.()
+    } catch {}
+    const init = SA?.initialWindowMetrics?.insets
+    const top = v?.top || init?.top || (StatusBar as any).currentHeight || 24
+    const bottom = v?.bottom || init?.bottom || 28
+    return { top, bottom }
+}
+
 function PrivateView({ channelId }: { channelId: string }) {
+    const insets = useInsets()
     useTick()
     const { Text } = Design as any
     const C = colors()
     const [draft, setDraft] = useState('')
     const [busy, setBusy] = useState(false)
     const list = useRef<any>(null)
+    // 키보드: 창이 저절로 줄어들지 않는 폰도 있어서 키보드 높이만큼 직접 올린다 (줄어드는 폰은 높이가 0 으로 온다)
+    const [kb, setKb] = useState(0)
+    useEffect(() => {
+        const win = Dimensions.get('window').height
+        const show = Keyboard.addListener('keyboardDidShow', (e: any) => {
+            const h = e?.endCoordinates?.height ?? 0
+            const y = e?.endCoordinates?.screenY ?? win
+            // 창이 이미 줄었으면 (키보드 위까지만 창) 따로 올릴 필요가 없다
+            setKb(y >= Dimensions.get('window').height - 4 ? 0 : h)
+        })
+        const hide = Keyboard.addListener('keyboardDidHide', () => setKb(0))
+        return () => {
+            show.remove()
+            hide.remove()
+        }
+    }, [])
+    const kbPad = kb > 0 ? kb : insets.bottom
     useEffect(() => {
         native('secure', [true]).catch(() => {})
         return () => void native('secure', [false]).catch(() => {})
@@ -509,7 +541,7 @@ function PrivateView({ channelId }: { channelId: string }) {
     const End = icon('TrashIcon', 'XLargeIcon')
     const Send = icon('SendMessageIcon', 'ArrowLargeUpIcon')
     const lines = s?.lines ?? []
-    const top = (StatusBar as any).currentHeight ?? 24
+    const top = insets.top
     const name = userName(peer)
 
     const Intro = (
@@ -532,7 +564,7 @@ function PrivateView({ channelId }: { channelId: string }) {
 
     return (
         <Modal visible transparent={false} animationType="slide" onRequestClose={hide} statusBarTranslucent>
-            <KeyboardAvoidingView behavior="height" style={{ flex: 1, backgroundColor: C.bg }}>
+            <View style={{ flex: 1, backgroundColor: C.bg }}>
                 {/* 디스코드 채널 머리줄 */}
                 <View style={{ paddingTop: top, backgroundColor: C.bg, borderBottomWidth: 1, borderColor: C.border }}>
                     <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 8 }}>
@@ -602,7 +634,7 @@ function PrivateView({ channelId }: { channelId: string }) {
                 />
 
                 {/* 디스코드 입력칸 모양 */}
-                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 14 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10 + kbPad }}>
                     <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: C.input, borderRadius: 22, paddingLeft: 14, paddingRight: 6, minHeight: 44 }}>
                         {Lock ? <Lock size="xs" color={C.muted} /> : null}
                         <TextInput
@@ -629,7 +661,7 @@ function PrivateView({ channelId }: { channelId: string }) {
                         {Send ? <Send size="sm" color={draft.trim() && s ? '#ffffff' : C.muted} /> : <Text style={{ color: '#ffffff' }}>Send</Text>}
                     </Pressable>
                 </View>
-            </KeyboardAvoidingView>
+            </View>
         </Modal>
     )
 }
