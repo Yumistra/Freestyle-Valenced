@@ -55,6 +55,30 @@ function Stepper({ label, value, onChange }: { label: string; value: number; onC
     )
 }
 
+/** 직접 맞춤 조절 (설정 화면과 통화 화면 다이얼 창에서 같이 쓴다) */
+function CustomControls() {
+    return (
+        <View style={{ gap: 10 }}>
+            <Stepper
+                label="Pitch"
+                value={customPitch()}
+                onChange={v => {
+                    storage?.set?.({ ...(storage?.cache ?? {}), pitch: v }, true)
+                    send()
+                }}
+            />
+            <Stepper
+                label="Voice tone"
+                value={customTone()}
+                onChange={v => {
+                    storage?.set?.({ ...(storage?.cache ?? {}), tone: v }, true)
+                    send()
+                }}
+            />
+        </View>
+    )
+}
+
 function SettingsPage() {
     storage?.use?.()
     const { Text, Button } = Design as any
@@ -86,26 +110,7 @@ function SettingsPage() {
                 </Text>
             </View>
             <Dial voices={VOICES} value={voice()} onChange={pick} />
-            {voice() === 'custom' ? (
-                <View style={{ gap: 10 }}>
-                    <Stepper
-                        label="Pitch"
-                        value={customPitch()}
-                        onChange={v => {
-                            storage?.set?.({ ...(storage?.cache ?? {}), pitch: v }, true)
-                            send()
-                        }}
-                    />
-                    <Stepper
-                        label="Voice tone"
-                        value={customTone()}
-                        onChange={v => {
-                            storage?.set?.({ ...(storage?.cache ?? {}), tone: v }, true)
-                            send()
-                        }}
-                    />
-                </View>
-            ) : null}
+            {voice() === 'custom' ? <CustomControls /> : null}
             <View style={{ gap: 4 }}>
                 <Text variant="heading-sm/bold">Test status</Text>
                 <Text variant="text-sm/medium" color="text-muted">
@@ -143,6 +148,7 @@ function CallDial() {
         <DialButton
             voices={VOICES}
             value={voice()}
+            extra={voice() === 'custom' ? <CustomControls /> : null}
             onChange={id => {
                 storage?.set?.({ ...(storage?.cache ?? {}), voice: id }, true)
                 send()
