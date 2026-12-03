@@ -25,13 +25,35 @@ const VOICES: Array<{ id: string; label: string; short: string }> = [
     { id: 'deep', label: 'Deep man voice', short: 'Deep' },
     { id: 'baby', label: 'Baby voice', short: 'Baby' },
     { id: 'mommy', label: 'Mommy voice', short: 'Mommy' },
+    { id: 'l', label: 'L voice (Death Note)', short: 'L' },
     { id: 'bad', label: 'BAD VOICE (loud, cheap mic)', short: 'BAD' },
+    { id: 'custom', label: 'Custom (your own pitch and tone)', short: 'Custom' },
 ]
 
 let storage: any
 const voice = (): string => storage?.cache?.voice ?? 'off'
 const toast = (content: string) => (ToastActionCreators as any)?.open?.({ key: `vc-${Date.now()}`, content })
-const send = () => native('set', [voice()]).catch(() => {})
+const customPitch = (): number => storage?.cache?.pitch ?? 6
+const customTone = (): number => storage?.cache?.tone ?? 3
+const send = () => native('set', [voice(), customPitch(), customTone()]).catch(() => {})
+
+/** 직접 맞춤 한 줄: 빼기, 값, 더하기 (반음 단위) */
+function Stepper({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+    const { Text, Button } = Design as any
+    const set = (v: number) => onChange(Math.max(-12, Math.min(12, v)))
+    return (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Text variant="text-md/semibold" style={{ flex: 1 }}>
+                {label}
+            </Text>
+            <Button text="−" size="sm" variant="secondary" onPress={() => set(value - 1)} />
+            <Text variant="text-md/bold" style={{ width: 44, textAlign: 'center' }}>
+                {value > 0 ? `+${value}` : `${value}`}
+            </Text>
+            <Button text="+" size="sm" variant="secondary" onPress={() => set(value + 1)} />
+        </View>
+    )
+}
 
 function SettingsPage() {
     storage?.use?.()
@@ -64,6 +86,26 @@ function SettingsPage() {
                 </Text>
             </View>
             <Dial voices={VOICES} value={voice()} onChange={pick} />
+            {voice() === 'custom' ? (
+                <View style={{ gap: 10 }}>
+                    <Stepper
+                        label="Pitch"
+                        value={customPitch()}
+                        onChange={v => {
+                            storage?.set?.({ ...(storage?.cache ?? {}), pitch: v }, true)
+                            send()
+                        }}
+                    />
+                    <Stepper
+                        label="Voice tone"
+                        value={customTone()}
+                        onChange={v => {
+                            storage?.set?.({ ...(storage?.cache ?? {}), tone: v }, true)
+                            send()
+                        }}
+                    />
+                </View>
+            ) : null}
             <View style={{ gap: 4 }}>
                 <Text variant="heading-sm/bold">Test status</Text>
                 <Text variant="text-sm/medium" color="text-muted">

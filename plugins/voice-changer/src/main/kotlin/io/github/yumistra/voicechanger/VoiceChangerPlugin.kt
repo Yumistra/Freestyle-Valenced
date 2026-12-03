@@ -24,6 +24,9 @@ import java.util.WeakHashMap
  */
 
 @Volatile private var voice = "off"
+/** 직접 맞춤: 음높이, 목소리 결 (반음) */
+@Volatile internal var customPitch = 0.0
+@Volatile internal var customFormant = 0.0
 @Volatile private var hooked = false
 @Volatile private var reads = 0L
 @Volatile private var processed = 0L
@@ -102,57 +105,28 @@ private class Biquad(kind: Int, sr: Float, f: Float, q: Float = 0.707f, gainDb: 
     }
 }
 
-/**
- * 지연선 두 개를 번갈아 읽는 음높이 바꾸기 (지연이 짧아 통화에 쓸 수 있다).
- * ratio > 1 이면 높게, < 1 이면 낮게
- */
-private class PitchShifter(sr: Int, private val ratio: Float) {
-    private val size = 8192
-    private val mask = size - 1
-    private val buf = FloatArray(size)
-    private var w = 0
-    private val window = Math.max(256f, sr * 0.035f)
-    private var phase = 0f
-    private val step = (1f - ratio) / window
-
-    private fun tap(d: Float): Float {
-        val pos = w - 1 - d
-        val i = Math.floor(pos.toDouble()).toInt()
-        val frac = pos - i
-        val a = buf[i and mask]
-        val b = buf[(i + 1) and mask]
-        return a + (b - a) * frac
-    }
-
-    fun run(x: Float): Float {
-        buf[w] = x
-        val p2 = (phase + 0.5f) % 1f
-        val g1 = Math.sin(Math.PI * phase).toFloat()
-        val g2 = Math.sin(Math.PI * p2).toFloat()
-        val y = tap(phase * window) * g1 * g1 + tap(p2 * window) * g2 * g2
-        phase += step
-        if (phase >= 1f) phase -= 1f
-        if (phase < 0f) phase += 1f
-        w = (w + 1) and mask
-        return y
-    }
-}
-
 /** 채널 하나의 처리 사슬 */
 internal class Chain(val kind: String, sr: Int) {
-    private val pitch: PitchShifter? = when (kind) {
-        "girl" -> PitchShifter(sr, 1.45f)
-        "deep" -> PitchShifter(sr, 0.72f)
-        "baby" -> PitchShifter(sr, 1.85f)
-        "mommy" -> PitchShifter(sr, 1.22f)
+    // 음높이 배율, 목소리 결 배율 (사람 목소리 결은 음높이만큼 다 옮기지 않아야 자연스럽다: 여자 목소리는 결이 약 1.15~1.2 배)
+    private val pitch: Vocoder? = when (kind) {
+        "girl" -> Vocoder(sr, 1.5f, 1.2f)
+        "deep" -> Vocoder(sr, 0.7f, 0.82f)
+        "baby" -> Vocoder(sr, 1.75f, 1.32f)
+        "mommy" -> Vocoder(sr, 1.38f, 1.14f)
+        // L (데스노트) 의 음성 변조기: 아주 낮고 결이 큰, 기계로 바꾼 목소리
+        "l" -> Vocoder(sr, 0.66f, 0.78f)
+        "custom" -> Vocoder(sr, Math.pow(2.0, customPitch / 12.0).toFloat(), Math.pow(2.0, customFormant / 12.0).toFloat())
         else -> null
     }
+    private var t = 0.0
+    private val ringStep = 2.0 * Math.PI * 62.0 / sr
     private val filters: Array<Biquad> = when (kind) {
-        "girl" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 160f), Biquad(Biquad.PEAK, sr.toFloat(), 3000f, 1f, 3f))
-        "deep" -> arrayOf(Biquad(Biquad.LOW_SHELF, sr.toFloat(), 220f, 0.707f, 6f), Biquad(Biquad.LP, sr.toFloat(), 7000f))
-        "baby" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 260f), Biquad(Biquad.LP, sr.toFloat(), 6500f))
+        "girl" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 150f), Biquad(Biquad.PEAK, sr.toFloat(), 3000f, 1f, 2f))
+        "deep" -> arrayOf(Biquad(Biquad.LOW_SHELF, sr.toFloat(), 200f, 0.707f, 4f), Biquad(Biquad.LP, sr.toFloat(), 7000f))
+        "baby" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 250f), Biquad(Biquad.LP, sr.toFloat(), 7000f))
+        "l" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 110f), Biquad(Biquad.PEAK, sr.toFloat(), 1800f, 1.2f, 4f), Biquad(Biquad.LP, sr.toFloat(), 4200f))
         // 엄마 목소리: 조금만 높이고, 따뜻하게(400 Hz 언저리), 부드럽게(높은 쪽을 살짝 깎는다)
-        "mommy" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 120f), Biquad(Biquad.PEAK, sr.toFloat(), 420f, 0.9f, 3f), Biquad(Biquad.PEAK, sr.toFloat(), 3500f, 1f, -2f), Biquad(Biquad.LP, sr.toFloat(), 7500f))
+        "mommy" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 120f), Biquad(Biquad.PEAK, sr.toFloat(), 400f, 0.9f, 2f), Biquad(Biquad.LP, sr.toFloat(), 8000f))
         // BAD VOICE (받은 샘플 소리 분석): 낮은 소리가 가장 크고 높은 소리로 갈수록 고르게 줄어드는, 저음이 터지는 찢어진 마이크.
         // 찢기 전에는 아주 낮은 웅웅거림만 깎는다 (말소리는 다 남겨서 찢어져도 말이 들린다)
         "bad" -> arrayOf(Biquad(Biquad.HP, sr.toFloat(), 80f))
@@ -171,6 +145,13 @@ internal class Chain(val kind: String, sr: Int) {
     fun run(x0: Float): Float {
         var x = pitch?.run(x0) ?: x0
         for (f in filters) x = f.run(x)
+        if (kind == "l") {
+            // 쇠 울림 (링 변조를 반쯤 섞는다) 과 살짝 눌러 기계 소리처럼
+            t += ringStep
+            if (t > 2 * Math.PI) t -= 2 * Math.PI
+            x *= (0.6 + 0.4 * Math.sin(t)).toFloat()
+            x = Math.tanh((x * 1.8f).toDouble()).toFloat() * 0.8f
+        }
         if (kind == "bad") {
             // 말할 때만 키운다: 조용할 때 키우면 잡음만 커진다 (노이즈 게이트)
             val ax = Math.abs(x)
@@ -343,7 +324,9 @@ val voiceChangerPlugin = plugin {
         }
 
         registerNativeMethod("${manifest.id}.set") { args ->
-            val v = (args.getOrNull(0) as? String)?.takeIf { it in setOf("off", "girl", "deep", "baby", "mommy", "bad") } ?: "off"
+            val v = (args.getOrNull(0) as? String)?.takeIf { it in setOf("off", "girl", "deep", "baby", "mommy", "l", "bad", "custom") } ?: "off"
+            customPitch = ((args.getOrNull(1) as? Number)?.toDouble() ?: 0.0).coerceIn(-12.0, 12.0)
+            customFormant = ((args.getOrNull(2) as? Number)?.toDouble() ?: 0.0).coerceIn(-12.0, 12.0)
             voice = v
             synchronized(states) { states.clear() }
             true
@@ -357,6 +340,7 @@ val voiceChangerPlugin = plugin {
         registerNativeMethod("${manifest.id}.status") {
             JSONObject()
                 .put("voice", voice)
+                .put("custom", "$customPitch, $customFormant")
                 .put("hooked", hooked)
                 .put("hooks", unhooks.size)
                 .put("javaInputHook", javaInputHook)
