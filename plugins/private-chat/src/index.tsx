@@ -168,7 +168,8 @@ async function sendRaw(channelId: string, content: string) {
     actions ??= (lookupModule(withProps('sendMessage', 'receiveMessage') as any) as any)?.[0]
     const send = originalSend ?? actions?.sendMessage
     if (typeof send !== 'function') throw new Error('Could not send messages.')
-    await send.call(actions, channelId, { content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] })
+    // 넷째 인자 (보내기 설정) 가 없으면 디스코드가 options.nonce 를 읽다 멈춘다
+    await send.call(actions, channelId, { content, tts: false, invalidEmojis: [], validNonShortcutEmojis: [] }, undefined, {})
 }
 
 async function contactKey(peer: string): Promise<{ me: Identity; peerPub: Uint8Array; stat: Uint8Array }> {
