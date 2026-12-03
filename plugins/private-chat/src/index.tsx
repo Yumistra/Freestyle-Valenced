@@ -7,7 +7,9 @@ import { withProps } from '@valenced/modules/finders/filters'
 import { instead } from '@valenced/patcher'
 import Page from '@valenced/components/Page'
 import { useEffect, useRef, useState } from 'react'
-import { Alert, FlatList, KeyboardAvoidingView, Modal, Pressable, TextInput, View } from 'react-native'
+import { Alert, FlatList, Image, KeyboardAvoidingView, Modal, Pressable, StatusBar, TextInput, View } from 'react-native'
+import { Tokens } from '@valenced/discord/common/tokens'
+import { lookupGeneratedIconComponent } from '@valenced/utils/discord'
 import {
     checkPublicKey,
     controlSender,
@@ -412,9 +414,65 @@ function closeView() {
 /** 키보드가 배우지 않게 하는 표시 (안드로이드 쪽이 이 이름을 보고 막는다) */
 const SECURE_INPUT = 'Private message (encrypted)'
 
+// ── 디스코드 채팅처럼 생긴 화면 ─────────────────────────────────────────
+function tokenColor(names: string[], fallback: string) {
+    try {
+        const t: any = (Tokens as any).default
+        const theme = S().ThemeStore?.theme ?? 'dark'
+        for (const n of names) {
+            const key = t?.colors?.[n]
+            if (!key) continue
+            const c = t.internal.resolveSemanticColor(theme, key)
+            if (typeof c === 'string' && c) return c
+        }
+    } catch {}
+    return fallback
+}
+const colors = () => ({
+    bg: tokenColor(['BACKGROUND_BASE_LOWER', 'BG_BASE_PRIMARY', 'BACKGROUND_PRIMARY'], '#1a1a1e'),
+    header: tokenColor(['BACKGROUND_BASE_LOW', 'BACKGROUND_SECONDARY'], '#1f1f23'),
+    border: tokenColor(['BORDER_SUBTLE', 'BACKGROUND_MODIFIER_ACCENT'], 'rgba(255,255,255,0.08)'),
+    input: tokenColor(['INPUT_BACKGROUND_DEFAULT', 'BACKGROUND_SURFACE_HIGH', 'BACKGROUND_TERTIARY'], '#2b2b30'),
+    strong: tokenColor(['TEXT_STRONG', 'HEADER_PRIMARY'], '#f2f3f5'),
+    text: tokenColor(['TEXT_DEFAULT', 'TEXT_NORMAL'], '#dbdee1'),
+    muted: tokenColor(['TEXT_MUTED'], '#949ba4'),
+    brand: tokenColor(['BACKGROUND_BRAND', 'BRAND_500'], '#5865f2'),
+    positive: tokenColor(['TEXT_FEEDBACK_POSITIVE', 'TEXT_POSITIVE'], '#23a55a'),
+    warning: tokenColor(['TEXT_FEEDBACK_WARNING', 'TEXT_WARNING'], '#f0b232'),
+    danger: tokenColor(['TEXT_FEEDBACK_CRITICAL', 'TEXT_DANGER'], '#f23f43'),
+})
+const icon = (...names: string[]): any => {
+    for (const n of names) {
+        const C = lookupGeneratedIconComponent(n as any)
+        if (C) return C
+    }
+    return null
+}
+const avatarOf = (id: string): string | undefined => {
+    try {
+        return S().UserStore?.getUser?.(id)?.getAvatarURL?.(undefined, 80) ?? undefined
+    } catch {
+        return undefined
+    }
+}
+const clock = (t: number) => {
+    const d = new Date(t)
+    return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function Avatar({ id, size }: { id: string; size: number }) {
+    const uri = avatarOf(id)
+    return uri ? (
+        <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} />
+    ) : (
+        <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: '#5865f2' }} />
+    )
+}
+
 function PrivateView({ channelId }: { channelId: string }) {
     useTick()
-    const { Text, Button } = Design as any
+    const { Text } = Design as any
+    const C = colors()
     const [draft, setDraft] = useState('')
     const [busy, setBusy] = useState(false)
     const list = useRef<any>(null)
@@ -424,6 +482,7 @@ function PrivateView({ channelId }: { channelId: string }) {
     }, [])
     const s = sessions.get(channelId)
     const peer = s?.peer ?? peerOf(channelId) ?? ''
+    const mine = me() ?? ''
     const verified = !!contacts()[peer]?.verified
     const hide = () => closeView()
     const send = async () => {
@@ -439,61 +498,136 @@ function PrivateView({ channelId }: { channelId: string }) {
             setBusy(false)
         }
     }
-    const bg = '#0d0f14'
+    const confirmEnd = () =>
+        Alert.alert('End private chat?', 'The keys are erased and these messages disappear for both of you.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'End', style: 'destructive', onPress: () => void stop(channelId) },
+        ])
+    const Back = icon('ArrowLargeLeftIcon', 'ArrowSmallLeftIcon', 'ChevronLargeLeftIcon')
+    const Lock = icon('LockIcon')
+    const Shield = icon('ShieldIcon', 'ShieldLockIcon', 'LockIcon')
+    const End = icon('TrashIcon', 'XLargeIcon')
+    const Send = icon('SendMessageIcon', 'ArrowLargeUpIcon')
+    const lines = s?.lines ?? []
+    const top = (StatusBar as any).currentHeight ?? 24
+    const name = userName(peer)
+
+    const Intro = (
+        <View style={{ paddingHorizontal: 16, paddingTop: 24, paddingBottom: 16, gap: 8 }}>
+            <Avatar id={peer} size={80} />
+            <Text variant="heading-xl/extrabold" style={{ color: C.strong }}>
+                {name}
+            </Text>
+            <Text variant="text-md/medium" style={{ color: C.muted }}>
+                {`This is the start of your private chat with ${name}. Messages are end-to-end encrypted and disappear when the chat ends.`}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {Shield ? <Shield size="xs" color={verified ? C.positive : C.warning} /> : null}
+                <Text variant="text-sm/semibold" style={{ color: verified ? C.positive : C.warning }}>
+                    {verified ? 'Safety number verified' : 'Safety number not verified yet'}
+                </Text>
+            </View>
+        </View>
+    )
+
     return (
         <Modal visible transparent={false} animationType="slide" onRequestClose={hide} statusBarTranslucent>
-            <KeyboardAvoidingView behavior="height" style={{ flex: 1, backgroundColor: bg }}>
-                <View style={{ paddingTop: 44, paddingHorizontal: 16, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.08)' }}>
-                    <View style={{ flex: 1 }}>
-                        <Text variant="text-lg/bold">{`🔒 ${userName(peer)}`}</Text>
-                        <Text variant="text-xs/medium" color={verified ? 'text-positive' : 'text-warning'}>
-                            {s ? (verified ? 'Encrypted, safety number verified' : 'Encrypted, safety number not verified') : 'No private chat right now'}
-                        </Text>
+            <KeyboardAvoidingView behavior="height" style={{ flex: 1, backgroundColor: C.bg }}>
+                {/* 디스코드 채널 머리줄 */}
+                <View style={{ paddingTop: top, backgroundColor: C.bg, borderBottomWidth: 1, borderColor: C.border }}>
+                    <View style={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, gap: 8 }}>
+                        <Pressable onPress={hide} hitSlop={12} style={{ padding: 8 }}>
+                            {Back ? <Back size="md" color={C.strong} /> : <Text style={{ color: C.strong }}>Back</Text>}
+                        </Pressable>
+                        <Avatar id={peer} size={28} />
+                        <View style={{ flex: 1 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                <Text variant="heading-md/bold" style={{ color: C.strong }} numberOfLines={1}>
+                                    {name}
+                                </Text>
+                                {Lock ? <Lock size="xs" color={C.positive} /> : null}
+                            </View>
+                            <Text variant="text-xs/medium" style={{ color: C.muted }} numberOfLines={1}>
+                                {s ? 'End-to-end encrypted' : 'Private chat ended'}
+                            </Text>
+                        </View>
+                        {s ? (
+                            <Pressable onPress={confirmEnd} hitSlop={12} style={{ padding: 8 }}>
+                                {End ? <End size="md" color={C.danger} /> : <Text style={{ color: C.danger }}>End</Text>}
+                            </Pressable>
+                        ) : null}
                     </View>
-                    <Button text="Hide" size="sm" variant="secondary" onPress={hide} />
-                    <Button text="End" size="sm" variant="destructive" onPress={() => void stop(channelId)} />
                 </View>
+
+                {/* 디스코드식 메시지 목록: 아바타, 이름, 시간, 이어지는 메시지는 묶는다 */}
                 <FlatList
                     ref={list}
                     style={{ flex: 1 }}
-                    contentContainerStyle={{ padding: 12, gap: 6 }}
-                    data={s?.lines ?? []}
+                    data={lines}
                     keyExtractor={(_: any, i: number) => String(i)}
-                    onContentSizeChange={() => list.current?.scrollToEnd?.({ animated: false })}
-                    renderItem={({ item }: { item: Line }) => (
-                        <View
-                            style={{
-                                alignSelf: item.own ? 'flex-end' : 'flex-start',
-                                maxWidth: '82%',
-                                paddingHorizontal: 12,
-                                paddingVertical: 8,
-                                borderRadius: 16,
-                                backgroundColor: item.own ? '#5865f2' : 'rgba(255,255,255,0.08)',
-                            }}
-                        >
-                            <Text variant="text-md/normal" style={{ color: '#ffffff' }} selectable={false}>
-                                {item.text}
-                            </Text>
-                        </View>
-                    )}
+                    ListHeaderComponent={Intro}
+                    contentContainerStyle={{ paddingBottom: 12 }}
+                    onContentSizeChange={() => list.current?.scrollToEnd?.({ animated: true })}
+                    renderItem={({ item, index }: { item: Line; index: number }) => {
+                        const prev = lines[index - 1]
+                        const grouped = !!prev && prev.own === item.own && item.at - prev.at < 5 * 60_000
+                        const who = item.own ? mine : peer
+                        if (grouped)
+                            return (
+                                <View style={{ paddingLeft: 72, paddingRight: 16, paddingVertical: 2 }}>
+                                    <Text variant="text-md/normal" style={{ color: C.text }}>
+                                        {item.text}
+                                    </Text>
+                                </View>
+                            )
+                        return (
+                            <View style={{ flexDirection: 'row', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 2, gap: 16 }}>
+                                <Avatar id={who} size={40} />
+                                <View style={{ flex: 1 }}>
+                                    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+                                        <Text variant="text-md/semibold" style={{ color: C.strong }}>
+                                            {userName(who)}
+                                        </Text>
+                                        <Text variant="text-xs/medium" style={{ color: C.muted }}>
+                                            {clock(item.at)}
+                                        </Text>
+                                    </View>
+                                    <Text variant="text-md/normal" style={{ color: C.text }}>
+                                        {item.text}
+                                    </Text>
+                                </View>
+                            </View>
+                        )
+                    }}
                 />
-                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 10, paddingBottom: 18, borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.08)' }}>
-                    <TextInput
-                        value={draft}
-                        onChangeText={setDraft}
-                        editable={!!s}
-                        multiline
-                        maxLength={MAX_TEXT_BYTES / 3}
-                        placeholder={s ? 'Private message' : 'Start a private chat first'}
-                        placeholderTextColor="rgba(255,255,255,0.4)"
-                        accessibilityLabel={SECURE_INPUT}
-                        autoCorrect={false}
-                        spellCheck={false}
-                        autoComplete="off"
-                        importantForAutofill="no"
-                        style={{ flex: 1, minHeight: 40, maxHeight: 140, color: '#ffffff', backgroundColor: 'rgba(255,255,255,0.06)', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8, fontSize: 16 }}
-                    />
-                    <Button text="Send" disabled={!s || busy || !draft.trim()} onPress={() => void send()} />
+
+                {/* 디스코드 입력칸 모양 */}
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 14 }}>
+                    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: C.input, borderRadius: 22, paddingLeft: 14, paddingRight: 6, minHeight: 44 }}>
+                        {Lock ? <Lock size="xs" color={C.muted} /> : null}
+                        <TextInput
+                            value={draft}
+                            onChangeText={setDraft}
+                            editable={!!s}
+                            multiline
+                            maxLength={MAX_TEXT_BYTES / 3}
+                            placeholder={s ? `Message @${name}` : 'Start a private chat first'}
+                            placeholderTextColor={C.muted}
+                            accessibilityLabel={SECURE_INPUT}
+                            autoCorrect={false}
+                            spellCheck={false}
+                            autoComplete="off"
+                            importantForAutofill="no"
+                            style={{ flex: 1, color: C.text, fontSize: 16, paddingHorizontal: 8, paddingVertical: 10, maxHeight: 140 }}
+                        />
+                    </View>
+                    <Pressable
+                        onPress={() => void send()}
+                        disabled={!s || busy || !draft.trim()}
+                        style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: draft.trim() && s ? C.brand : C.input }}
+                    >
+                        {Send ? <Send size="sm" color={draft.trim() && s ? '#ffffff' : C.muted} /> : <Text style={{ color: '#ffffff' }}>Send</Text>}
+                    </Pressable>
                 </View>
             </KeyboardAvoidingView>
         </Modal>
