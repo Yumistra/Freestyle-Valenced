@@ -55,6 +55,9 @@ internal object Diag {
         o.put("calls", calls)
         o.put("last", last)
         o.put("limit", Config.limit)
+        o.put("rust", Native.status)
+        val e = Images.lastRustError
+        if (e != null) o.put("rustError", e)
         return o.toString()
     }
 }

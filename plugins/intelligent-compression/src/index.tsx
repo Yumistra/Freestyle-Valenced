@@ -182,6 +182,10 @@ function SettingsPage({ api }: { api?: any }) {
                         label={`Native: ${ready ? 'active' : 'not active'}, size check switch: ${flag.found ? `on (${flag.calls})` : 'not found'}`}
                         subLabel={`${diag.calls ?? 0} file(s) handled${diag.last ? `, last: ${diag.last}` : ''}${lastUploadError ? `, ${lastUploadError}` : ''}${nativeError ? `, ${nativeError}` : ''}`}
                     />
+                    <TableRow
+                        label={`Rust: ${diag.rust ? (/fallback|not loaded/.test(String(diag.rust)) ? 'not used' : 'active') : 'unknown'}`}
+                        subLabel={`${diag.rust ?? 'Loads when the first file is compressed'}${diag.rustError ? `, last error: ${diag.rustError}` : ''}`}
+                    />
                 </TableRowGroup>
             </Stack>
         </ScrollView>
