@@ -135,7 +135,9 @@ function uploadLimit(): number {
             } catch {}
         }
     }
-    // 디스코드 업로드 검사(getMaxFileSize)는 여기에 getEffectiveUploadLimit 을 한 번 더 씌운다 (기본 최소 한도)
+    // 디스코드 업로드 검사(getMaxFileSize)는 여기에 getEffectiveUploadLimit 을 한 번 더 씌운다 (기본 최소 한도).
+    // 그 함수는 max(FREE_UPLOAD_LIMIT_BYTES, x) 인데, 그 모듈이 아직 안 불러와졌을 수 있어서 같은 일을 직접 한다
+    if (best < FREE_LIMIT) best = FREE_LIMIT
     for (const f of effectiveFns) {
         try {
             const v = f(best)
@@ -221,7 +223,7 @@ function SettingsPage({ api }: { api?: any }) {
                         subLabel={`${diag.calls ?? 0} file(s) handled${diag.last ? `, last: ${diag.last}` : ''}${lastUploadError ? `, ${lastUploadError}` : ''}${nativeError ? `, ${nativeError}` : ''}`}
                     />
                     <TableRow
-                        label={`Rust: ${diag.rust ? (/fallback|not loaded/.test(String(diag.rust)) ? 'not used' : 'active') : 'unknown'}`}
+                        label={`Rust: ${!diag.rust ? 'unknown' : /not loaded/.test(String(diag.rust)) ? 'loading' : /fallback/.test(String(diag.rust)) ? 'not used (Kotlin fallback)' : 'active'}`}
                         subLabel={`${diag.rust ?? 'Loads when the first file is compressed'}${diag.rustError ? `, last error: ${diag.rustError}` : ''}`}
                     />
                 </TableRowGroup>
