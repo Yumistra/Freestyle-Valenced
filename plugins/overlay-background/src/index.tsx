@@ -4,7 +4,18 @@ import { Stores } from '@valenced/discord/flux'
 import { getModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { getModules, lookupModules } from '@valenced/modules/finders'
 import { withProps } from '@valenced/modules/finders/filters'
-import { instead } from '@valenced/patcher'
+import { instead as rawInstead } from '@valenced/patcher'
+
+/** 패치 하나가 실패해도(감쌀 수 없는 객체 등) 플러그인 전체가 멈추지 않게 그 패치만 건너뛴다 */
+const failedPatches: string[] = []
+function instead(obj: any, name: string, fn: (this: any, args: any[], orig: any) => any): () => void {
+    try {
+        return rawInstead(obj, name, fn)
+    } catch (e) {
+        failedPatches.push(`${name}: ${String((e as any)?.message ?? e)}`)
+        return () => {}
+    }
+}
 import { cloneElement, createContext, createElement, isValidElement, useContext, useEffect, useState } from 'react'
 import { LayoutAnimation, ScrollView, StyleSheet, View } from 'react-native'
 
@@ -437,6 +448,7 @@ function StatusRows() {
         ['Overlays', `${status.overlays}, ${status.stripped}`],
     ]
     if (status.lastError) rows.push(['Last error', status.lastError])
+    for (const f of failedPatches) rows.push(['Skipped patch', f])
     return [
         <TableRow
             key="summary"
