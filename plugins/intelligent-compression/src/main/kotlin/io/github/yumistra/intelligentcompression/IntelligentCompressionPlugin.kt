@@ -52,7 +52,19 @@ private object SetConfig : Function1<List<Any?>, Any?> {
         if (args.size > 1) Config.images = args[1] == true
         if (args.size > 2) Config.videos = args[2] == true
         if (args.size > 3 && args[3] is String) Config.codec = args[3] as String
+        // Rust 라이브러리는 미리 불러 둔다 (설정 화면에서 되는지 바로 보이게, 첫 압축도 빨라진다)
+        if (!Native.ready && Native.status == "not loaded") {
+            val t = Thread(LoadNative, "intelligent-compression-load")
+            t.priority = Thread.MIN_PRIORITY
+            t.start()
+        }
         return Diag.json(hooked)
+    }
+}
+
+private object LoadNative : Runnable {
+    override fun run() {
+        Native.load()
     }
 }
 
