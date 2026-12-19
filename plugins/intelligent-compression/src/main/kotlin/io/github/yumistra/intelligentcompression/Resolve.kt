@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit
  */
 internal object Config {
     @Volatile
-    var limit: Long = 10L * 1024 * 1024
+    var limit: Long = 20L * 1024 * 1024
 
     @Volatile
     var images = true

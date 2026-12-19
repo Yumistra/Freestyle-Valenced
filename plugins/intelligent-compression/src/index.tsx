@@ -19,7 +19,10 @@ import { ScrollView } from 'react-native'
 
 const NS = 'yumistra.intelligent-compression'
 const MB = 1024 * 1024
-const FREE_LIMIT = 10 * MB
+/** 디스코드 무료 한도 (2026-08 부터 20MB, 디스코드 UploadLimits.FREE_UPLOAD_LIMIT_BYTES) */
+const FREE_LIMIT = 20 * MB
+/** 니트로 한도 (2026-10 부터 1GB, 디스코드 MAX_PREMIUM_TIER_2_ATTACHMENT_SIZE_1GB) */
+const NITRO_LIMIT = 1024 * MB
 
 type Codec = 'avc' | 'hevc' | 'discord'
 interface Settings {
@@ -81,6 +84,30 @@ const userLimitFns: Array<(user: any) => number> = []
 /** getEffectiveUploadLimit(x) = max(기본 최소 한도, x). 디스코드 업로드 검사와 똑같이 맞추려고 */
 const effectiveFns: Array<(v: number) => number> = []
 
+/** 한도를 어디서 얻었는지: discord = 디스코드 자기 함수, estimate = 아직 그 함수가 안 불러와져서 직접 계산 */
+let limitSource: 'discord' | 'estimate' = 'estimate'
+
+/**
+ * 디스코드 한도 함수는 업로드 화면을 처음 열 때 불러와진다 (그 전엔 못 찾는다).
+ * 그동안은 디스코드와 같은 규칙으로 직접 계산한다: 계정(니트로 종류)과 서버 부스트 중 큰 쪽
+ */
+function estimateLimit(guildId?: string): number {
+    const s: any = Stores
+    let user = FREE_LIMIT
+    try {
+        const t = s.UserStore?.getCurrentUser?.()?.premiumType
+        if (t === 2) user = NITRO_LIMIT // Nitro
+        else if (t === 1 || t === 3) user = 50 * MB // Nitro Classic, Nitro Basic
+    } catch {}
+    let guild = 0
+    try {
+        const tier = guildId ? s.GuildStore?.getGuild?.(guildId)?.premiumTier : undefined
+        if (tier === 2) guild = 50 * MB
+        else if (typeof tier === 'number' && tier >= 3) guild = 100 * MB
+    } catch {}
+    return Math.max(user, guild)
+}
+
 function uploadLimit(): number {
     const s: any = Stores
     let guildId: string | undefined
@@ -88,6 +115,11 @@ function uploadLimit(): number {
         const ch = s.SelectedChannelStore?.getChannelId?.()
         guildId = ch ? s.ChannelStore?.getChannel?.(ch)?.guild_id ?? undefined : undefined
     } catch {}
+    if (!guildLimitFns.length && !userLimitFns.length) {
+        limitSource = 'estimate'
+        return estimateLimit(guildId)
+    }
+    limitSource = 'discord'
     let best = 0
     for (const f of guildLimitFns) {
         try {
@@ -174,7 +206,13 @@ function SettingsPage({ api }: { api?: any }) {
                 <TableRowGroup title="Upload limit">
                     <TableRow
                         label={`${fmt(limit)} here`}
-                        subLabel={ready ? undefined : 'Not active yet, fully close and reopen Discord.'}
+                        subLabel={
+                            !ready
+                                ? 'Not active yet, fully close and reopen Discord.'
+                                : limitSource === 'discord'
+                                  ? "From Discord's own upload check"
+                                  : "Estimated from your Nitro and the server's boosts until Discord's upload check loads"
+                        }
                     />
                 </TableRowGroup>
                 <TableRowGroup title="Diagnostics">
