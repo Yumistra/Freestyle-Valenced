@@ -6,14 +6,41 @@ import { getModules, lookupModules } from '@valenced/modules/finders'
 import { withProps } from '@valenced/modules/finders/filters'
 import { instead as rawInstead } from '@valenced/patcher'
 
-/** 패치 하나가 실패해도(감쌀 수 없는 객체 등) 플러그인 전체가 멈추지 않게 그 패치만 건너뛴다 */
+/**
+ * Valenced 패처가 실패하면(이미 다른 플러그인이 감싼 함수 등, "trap result is not configurable")
+ * 함수를 직접 바꿔 끼워서 기능은 그대로 동작하게 한다. 그것도 안 되면 그 패치만 건너뛴다.
+ */
 const failedPatches: string[] = []
 function instead(obj: any, name: string, fn: (this: any, args: any[], orig: any) => any): () => void {
     try {
         return rawInstead(obj, name, fn)
     } catch (e) {
-        failedPatches.push(`${name}: ${String((e as any)?.message ?? e)}`)
-        return () => {}
+        const why = String((e as any)?.message ?? e)
+        try {
+            const prev = obj[name]
+            if (typeof prev !== 'function') throw new Error('not a function')
+            const wrapped = function (this: any) {
+                return fn.call(this, Array.prototype.slice.call(arguments), prev)
+            }
+            try {
+                Object.defineProperty(obj, name, { value: wrapped, configurable: true, writable: true, enumerable: true })
+            } catch {
+                obj[name] = wrapped
+            }
+            if (obj[name] !== wrapped) throw new Error('could not replace')
+            failedPatches.push(`${name}: fallback used (${why})`)
+            return () => {
+                if (obj[name] !== wrapped) return
+                try {
+                    Object.defineProperty(obj, name, { value: prev, configurable: true, writable: true, enumerable: true })
+                } catch {
+                    obj[name] = prev
+                }
+            }
+        } catch (e2) {
+            failedPatches.push(`${name}: skipped (${why}; ${String((e2 as any)?.message ?? e2)})`)
+            return () => {}
+        }
     }
 }
 import { cloneElement, createContext, createElement, isValidElement, useContext, useEffect, useState } from 'react'
@@ -448,7 +475,7 @@ function StatusRows() {
         ['Overlays', `${status.overlays}, ${status.stripped}`],
     ]
     if (status.lastError) rows.push(['Last error', status.lastError])
-    for (const f of failedPatches) rows.push(['Skipped patch', f])
+    for (const f of failedPatches) rows.push(['Patch', f])
     return [
         <TableRow
             key="summary"
