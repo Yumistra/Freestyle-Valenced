@@ -1,0 +1,22 @@
+[package]
+name = "iccore"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Intelligent Compression 의 사진 압축과 MP4 FastStart (안드로이드 .so, Kotlin 에서 JNI 로 부른다)
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = { version = "0.21", default-features = false }
+mozjpeg = "0.10"
+libwebp-sys = "0.9"
+fast_image_resize = "5"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

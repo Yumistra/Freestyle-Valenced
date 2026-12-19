@@ -13,3 +13,7 @@ node_modules/
 .idea/
 *.iml
 dist/
+
+# Rust (Intelligent Compression): 빌드 결과와 CI 가 넣는 .so
+plugins/*/rust/target/
+plugins/*/src/main/resources/native/

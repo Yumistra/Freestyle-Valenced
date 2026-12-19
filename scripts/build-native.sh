@@ -20,6 +20,43 @@ if [ ${#NATIVES[@]} -eq 0 ]; then
 fi
 echo "네이티브 플러그인: ${NATIVES[*]}"
 
+# 0. Rust 부분(plugins/<이름>/rust/Cargo.toml)을 안드로이드용 .so 로 빌드해서
+#    src/main/resources/native/<ABI>/ 에 넣는다 (plugin.jar 에 같이 들어간다).
+#    arm64 는 꼭 있어야 하고, armv7 은 실패해도 넘어간다 (그 기기는 Kotlin 방식으로 동작)
+build_rust() { # <plugin>
+    local n=$1 crate="plugins/$1/rust"
+    local ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}
+    [ -n "$ndk" ] || { echo "::error title=$n::Android NDK not found"; return 1; }
+    local tc="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+    local lib
+    lib=$(sed -n '/^\[lib\]/,/^\[/s/^name *= *"\(.*\)"/\1/p' "$crate/Cargo.toml")
+    [ -n "$lib" ] || lib=$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$crate/Cargo.toml" | head -1)
+    local spec
+    for spec in "aarch64-linux-android arm64-v8a aarch64-linux-android24 required" "armv7-linux-androideabi armeabi-v7a armv7a-linux-androideabi24 optional"; do
+        set -- $spec
+        local triple=$1 abi=$2 cc=$3 need=$4
+        local up=${triple^^}; up=${up//-/_}
+        rustup target add "$triple" >/dev/null 2>&1 || true
+        if env "CC_${triple//-/_}=$tc/$cc-clang" "AR_${triple//-/_}=$tc/llvm-ar" "CARGO_TARGET_${up}_LINKER=$tc/$cc-clang" \
+            cargo build --release --lib --target "$triple" --manifest-path "$crate/Cargo.toml"; then
+            mkdir -p "plugins/$n/src/main/resources/native/$abi"
+            cp "$crate/target/$triple/release/lib$lib.so" "plugins/$n/src/main/resources/native/$abi/"
+            echo "✓ $n: lib$lib.so ($abi)"
+        elif [ "$need" = required ]; then
+            echo "::error title=$n::Rust build failed for $abi"
+            return 1
+        else
+            echo "::warning title=$n::Rust build failed for $abi (that ABI uses the Kotlin fallback)"
+        fi
+    done
+}
+for d in plugins/*/; do
+    n=$(basename "$d")
+    if [ -f "$d/rust/Cargo.toml" ] && [ -d "$d/src/main" ]; then
+        build_rust "$n" || exit 1
+    fi
+done
+
 WORK=${RUNNER_TEMP:-/tmp}/freestyle-native
 rm -rf "$WORK" && mkdir -p "$WORK"
 

@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -280,6 +281,46 @@ internal object Images {
     }
 
     fun compress(uri: String, target: Long): android.util.Pair<String, Long> {
+        if (Native.load()) {
+            val r = rust(uri, target)
+            if (r != null) return r
+        }
+        return kotlinCompress(uri, target)
+    }
+
+    /** Rust(mozjpeg/WebP)로. 너무 크면 too-big, Rust 쪽 다른 문제면 null (그때는 Kotlin 방식으로) */
+    private fun rust(uri: String, target: Long): android.util.Pair<String, Long>? {
+        var bmp = decode(uri)
+        try {
+            if (bmp.config != Bitmap.Config.ARGB_8888) {
+                val c = bmp.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+                bmp.recycle()
+                bmp = c
+            }
+            val w = bmp.width
+            val h = bmp.height
+            if (bmp.rowBytes != w * 4) return null
+            val px = ByteBuffer.allocateDirect(w * h * 4)
+            bmp.copyPixelsToBuffer(px)
+            bmp.recycle()
+            val out = try {
+                Native.compress(px, w, h, target)
+            } catch (t: Throwable) {
+                lastRustError = t.message ?: t.toString()
+                return null
+            } ?: throw IllegalStateException("too-big")
+            val webp = out[0].toInt() == 1
+            val bytes = java.util.Arrays.copyOfRange(out, 1, out.size)
+            return android.util.Pair(write(uri, bytes, if (webp) ".webp" else ".jpg"), bytes.size.toLong())
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    @Volatile
+    var lastRustError: String? = null
+
+    fun kotlinCompress(uri: String, target: Long): android.util.Pair<String, Long> {
         var bmp = decode(uri)
         val webp = transparent(bmp)
         val lowest = LongArray(1)
@@ -307,9 +348,9 @@ internal object Images {
     }
 
     private fun write(uri: String, bytes: ByteArray, ext: String): String {
-        val ctx = Ctx.context ?: throw IllegalStateException("no context")
+        val cache = Ctx.context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: throw IllegalStateException("no context"))
         // 파일 이름은 원래 이름 그대로 (.jpg/.webp), 겹치지 않게 폴더를 나눈다
-        val dir = File(File(ctx.cacheDir, "intelligent-compression"), "" + System.currentTimeMillis())
+        val dir = File(File(cache, "intelligent-compression"), "" + System.currentTimeMillis())
         dir.mkdirs()
         var base = Files.name(uri) ?: "image"
         val dot = (base as java.lang.String).lastIndexOf('.'.code)

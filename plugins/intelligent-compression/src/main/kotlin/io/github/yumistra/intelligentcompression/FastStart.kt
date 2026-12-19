@@ -22,8 +22,18 @@ internal object FastStart {
 
     private val Charsets_US_ASCII = java.nio.charset.Charset.forName("US-ASCII")
 
-    /** 고친 새 파일 경로 (이미 앞에 있거나 못 읽으면 원래 경로) */
+    /** 고친 새 파일 경로 (이미 앞에 있거나 못 읽으면 원래 경로). Rust 가 있으면 Rust 로 */
     fun apply(path: String): String {
+        if (Native.load()) {
+            try {
+                return Native.fastStart(path) ?: path
+            } catch (_: Throwable) {
+            }
+        }
+        return kotlinApply(path)
+    }
+
+    fun kotlinApply(path: String): String {
         val src = File(path)
         val raf = RandomAccessFile(src, "r")
         val atoms = ArrayList<Atom>()
