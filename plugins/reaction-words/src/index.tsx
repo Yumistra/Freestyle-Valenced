@@ -225,7 +225,7 @@ function PreviewChar({ emoji, ch, bad }: { emoji?: string; ch: string; bad?: boo
     )
 }
 
-function WordInput({ message, onChange }: { message: any; onChange: (v: string) => void }) {
+function WordInput({ message, onChange, onSubmit }: { message: any; onChange: (v: string) => void; onSubmit: () => void }) {
     const { TextInput, Text } = D()
     const [v, setV] = useState('')
     const { items } = spell(v, takenOf(message))
@@ -252,6 +252,8 @@ function WordInput({ message, onChange }: { message: any; onChange: (v: string) 
                         setV(t)
                         onChange(t)
                     }}
+                    returnKeyType="send"
+                    onSubmitEditing={onSubmit}
                     isClearable
                 />
             </View>
@@ -278,19 +280,67 @@ function WordInput({ message, onChange }: { message: any; onChange: (v: string) 
 
 function openWordDialog(message: any, channel: any) {
     const { AlertModal, AlertActionButton } = D()
+    const key = `reaction-words-${seq++}`
     let word = ''
+    let sent = false
     const go = () => {
+        if (sent) return
         Keyboard.dismiss()
         const emojis = spell(word, takenOf(message)).emojis.slice(0, roomOf(message))
         if (!emojis.length) return toast('Type a word first')
+        sent = true
         run('React with a word', emojis.map(name => () => react(channel.id, message.id, { id: null, name, animated: false })))
     }
+    const close = () => {
+        try {
+            ;(AlertActionCreators as any).dismissAlert?.(key)
+        } catch {}
+    }
+    // 키보드가 열려 있으면 창 안의 첫 탭은 키보드만 내리고 버튼에는 안 간다 (디스코드 창의 ScrollView).
+    // 그래서 버튼을 감싼 View 가 손가락이 닿고 뗀 것을 직접 보고, 그때 키보드가 열려 있었으면 대신 눌러 준다
+    const firstTap = (action: () => void, child: any) => {
+        let kb = false
+        return (
+            <View
+                key={child.key}
+                onTouchStart={() => {
+                    kb = typeof (Keyboard as any).isVisible === 'function' ? (Keyboard as any).isVisible() : false
+                }}
+                onTouchEnd={() => {
+                    if (!kb) return // 키보드가 없으면 버튼이 알아서 눌린다
+                    kb = false
+                    action()
+                }}
+            >
+                {child}
+            </View>
+        )
+    }
     AlertActionCreators.openAlert(
-        `reaction-words-${seq++}`,
+        key,
         <AlertModal
             title="React with a word"
-            content={<WordInput message={message} onChange={v => (word = v)} />}
-            actions={[<AlertActionButton key="go" text="React" variant="primary" onPress={go} />, <AlertActionButton key="no" text="Cancel" variant="secondary" onPress={() => Keyboard.dismiss()} />]}
+            content={
+                <WordInput
+                    message={message}
+                    onChange={v => (word = v)}
+                    onSubmit={() => {
+                        // 키보드의 보내기 키
+                        go()
+                        if (sent) close()
+                    }}
+                />
+            }
+            actions={[
+                firstTap(() => {
+                    go()
+                    if (sent) close()
+                }, <AlertActionButton key="go" text="React" variant="primary" onPress={go} />),
+                firstTap(() => {
+                    Keyboard.dismiss()
+                    close()
+                }, <AlertActionButton key="no" text="Cancel" variant="secondary" onPress={() => Keyboard.dismiss()} />),
+            ]}
         />,
     )
 }
@@ -523,7 +573,7 @@ function patchHandlers(cleanup: (...f: any[]) => void) {
 
 // ── 로그 ────────────────────────────────────────────────────────
 
-const VERSION = '1.0.55'
+const VERSION = '1.0.56'
 /** 최근 일 (로그 복사용) */
 const jlog: string[] = []
 function note(msg: string) {
