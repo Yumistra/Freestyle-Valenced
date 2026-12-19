@@ -47,7 +47,7 @@ function instead(obj: any, name: string, fn: (this: any, args: any[], orig: any)
 }
 import { lookupGeneratedIconComponent } from '@valenced/utils/discord'
 import { useEffect, useRef, useState } from 'react'
-import { Platform, ScrollView, Switch as RNSwitch, Text as RNText, View } from 'react-native'
+import { Keyboard, Platform, ScrollView, Switch as RNSwitch, Text as RNText, View } from 'react-native'
 
 /**
  * Reaction+ (예전 이름 Reaction Words)
@@ -186,11 +186,59 @@ function spell(word: string, taken: Set<string>): { emojis: string[]; missing: s
     return { emojis, missing, items }
 }
 
+/** 메시지 하나에 달 수 있는 서로 다른 반응 수 (디스코드 한도) */
+const MAX_REACTIONS = 20
+
+/**
+ * 단어에 쓸 수 없는 이모지: 메시지에 이미 달린 반응 전부.
+ * 남이 이미 단 🇭 를 또 누르면 새 반응이 생기지 않고 그 자리(앞쪽)의 숫자만 올라가서 단어 순서가 섞인다
+ */
+const takenOf = (message: any) => new Set<string>((message?.reactions ?? []).map((r: any) => keyOf(r.emoji)))
+/** 아직 더 달 수 있는 반응 수 */
+const roomOf = (message: any) => Math.max(0, MAX_REACTIONS - (message?.reactions?.length ?? 0))
+
+/** 🇦~🇿 이면 그 글자 */
+function regionalLetter(e: string): string | undefined {
+    const cp = e.codePointAt(0) ?? 0
+    return cp >= 0x1f1e6 && cp <= 0x1f1ff ? String.fromCharCode(65 + cp - 0x1f1e6) : undefined
+}
+
+/** 미리보기 칸 하나: 글자 이모지는 디스코드 반응처럼 파란 네모 (폰 글꼴로는 그냥 글자로 보여서) */
+function PreviewChar({ emoji, ch, bad }: { emoji?: string; ch: string; bad?: boolean; key?: number }) {
+    const letter = emoji ? regionalLetter(emoji) : undefined
+    if (bad || !emoji)
+        return (
+            <View style={{ width: 34, height: 34, borderRadius: 6, borderWidth: 1.5, borderColor: 'rgba(242,63,67,0.7)', alignItems: 'center', justifyContent: 'center' }}>
+                <RNText style={{ fontSize: 18, fontWeight: '700', color: '#F23F43', textDecorationLine: 'line-through' }}>{ch}</RNText>
+            </View>
+        )
+    if (letter)
+        return (
+            <View style={{ width: 34, height: 34, borderRadius: 6, backgroundColor: '#55ACEE', alignItems: 'center', justifyContent: 'center' }}>
+                <RNText style={{ fontSize: 20, fontWeight: '800', color: '#FFFFFF' }}>{letter}</RNText>
+            </View>
+        )
+    return (
+        <View style={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}>
+            <RNText style={{ fontSize: 26, lineHeight: 32 }}>{emoji}</RNText>
+        </View>
+    )
+}
+
 function WordInput({ message, onChange }: { message: any; onChange: (v: string) => void }) {
     const { TextInput, Text } = D()
     const [v, setV] = useState('')
-    const taken = new Set<string>((message?.reactions ?? []).filter((r: any) => r.me).map((r: any) => keyOf(r.emoji)))
-    const { items } = spell(v, taken)
+    const { items } = spell(v, takenOf(message))
+    const room = roomOf(message)
+    // 한도를 넘는 글자는 못 단다 (앞에서부터 room 개까지만)
+    let n = 0
+    const shown = items.map(it => {
+        if (!it.emoji) return { ...it, bad: true, why: 'used' as const }
+        n++
+        return n > room ? { ...it, bad: true, why: 'full' as const } : { ...it, bad: false, why: undefined }
+    })
+    const used = shown.some(it => it.why === 'used')
+    const full = shown.some(it => it.why === 'full')
     return (
         // 창이 안쪽을 가운데로 모아서 입력칸이 글자만큼만 커졌다: 폭을 꽉 채운다
         <View style={{ gap: 12, alignSelf: 'stretch', width: '100%' }}>
@@ -207,21 +255,22 @@ function WordInput({ message, onChange }: { message: any; onChange: (v: string) 
                     isClearable
                 />
             </View>
-            {/* 미리보기: 아무것도 안 쓰면 칸을 없앤다. 쓰고 나면 높이를 고정하고, 못 쓰는 글자는 그 자리에 흐린 빨간 글자로 */}
-            {items.length ? (
-            <View style={{ alignSelf: 'stretch', minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 6 }}>
-                {items.map((it, i) =>
-                    it.emoji ? (
-                        <RNText key={i} style={{ fontSize: 30, lineHeight: 40 }}>
-                            {it.emoji}
-                        </RNText>
-                    ) : (
-                        <RNText key={i} style={{ fontSize: 26, lineHeight: 40, fontWeight: '700', color: '#F23F43', opacity: 0.6, textDecorationLine: 'line-through' }}>
-                            {it.ch}
-                        </RNText>
-                    ),
-                )}
-            </View>
+            {/* 미리보기: 아무것도 안 쓰면 칸을 없앤다. 못 쓰는 글자는 그 자리에 빨간 테두리로, 이유는 밑에 한 줄 */}
+            {shown.length ? (
+                <View style={{ alignSelf: 'stretch', gap: 8 }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 6 }}>
+                        {shown.map((it, i) => (
+                            <PreviewChar key={i} emoji={it.emoji} ch={it.ch} bad={it.bad} />
+                        ))}
+                    </View>
+                    {used || full ? (
+                        <Text variant="text-sm/medium" color="text-muted" style={{ textAlign: 'center' }}>
+                            {[used ? 'Red letters are already on the message or have no other look left' : '', full ? `Only ${room} more reaction${room === 1 ? '' : 's'} fit (${MAX_REACTIONS} max)` : '']
+                                .filter(Boolean)
+                                .join('. ')}
+                        </Text>
+                    ) : null}
+                </View>
             ) : null}
         </View>
     )
@@ -231,8 +280,8 @@ function openWordDialog(message: any, channel: any) {
     const { AlertModal, AlertActionButton } = D()
     let word = ''
     const go = () => {
-        const taken = new Set<string>((message?.reactions ?? []).filter((r: any) => r.me).map((r: any) => keyOf(r.emoji)))
-        const { emojis } = spell(word, taken)
+        Keyboard.dismiss()
+        const emojis = spell(word, takenOf(message)).emojis.slice(0, roomOf(message))
         if (!emojis.length) return toast('Type a word first')
         run('React with a word', emojis.map(name => () => react(channel.id, message.id, { id: null, name, animated: false })))
     }
@@ -241,7 +290,7 @@ function openWordDialog(message: any, channel: any) {
         <AlertModal
             title="React with a word"
             content={<WordInput message={message} onChange={v => (word = v)} />}
-            actions={[<AlertActionButton key="go" text="React" variant="primary" onPress={go} />, <AlertActionButton key="no" text="Cancel" variant="secondary" />]}
+            actions={[<AlertActionButton key="go" text="React" variant="primary" onPress={go} />, <AlertActionButton key="no" text="Cancel" variant="secondary" onPress={() => Keyboard.dismiss()} />]}
         />,
     )
 }
@@ -474,7 +523,7 @@ function patchHandlers(cleanup: (...f: any[]) => void) {
 
 // ── 로그 ────────────────────────────────────────────────────────
 
-const VERSION = '1.0.3'
+const VERSION = '1.0.4'
 /** 최근 일 (로그 복사용) */
 const jlog: string[] = []
 function note(msg: string) {
@@ -618,7 +667,7 @@ function Pill({ tiles, text }: { tiles: Array<'add' | 'aa' | 'msg'>; text: strin
 /** 두 칸 중 하나 (짝) */
 function Half({ children }: { children: any }) {
     const c = C()
-    return <View style={{ flex: 1, backgroundColor: c.pill, borderColor: c.pillBorder, borderWidth: 1, borderRadius: 12, padding: 12, gap: 8, justifyContent: 'space-between' }}>{children}</View>
+    return <View style={{ flex: 1, backgroundColor: c.pill, borderColor: c.pillBorder, borderWidth: 1, borderRadius: 12, padding: 12, gap: 10 }}>{children}</View>
 }
 
 function ToggleHalf({ tiles, label, value, onChange }: { tiles: Array<'add' | 'aa' | 'msg'>; label: string; value: boolean; onChange: (v: boolean) => void }) {
@@ -626,15 +675,18 @@ function ToggleHalf({ tiles, label, value, onChange }: { tiles: Array<'add' | 'a
     const Sw: any = D().FormSwitch ?? D().Switch ?? RNSwitch
     return (
         <Half>
-            <View style={{ flexDirection: 'row', gap: 6 }}>
-                {tiles.map((t, i) => (
-                    <Tile key={i} kind={t} />
-                ))}
-            </View>
-            <Text variant="text-md/semibold">{label}</Text>
-            <View style={{ alignItems: 'flex-start' }}>
+            {/* 그림과 스위치를 한 줄에, 이름은 그 밑에 */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {tiles.map((t, i) => (
+                        <Tile key={i} kind={t} />
+                    ))}
+                </View>
                 <Sw value={value} onValueChange={onChange} />
             </View>
+            <Text variant="text-md/semibold" numberOfLines={1}>
+                {label}
+            </Text>
         </Half>
     )
 }
@@ -658,11 +710,18 @@ function NumberHalf({ label, value, min, max, onSave }: { label: string; value: 
     }
     return (
         <Half>
-            <Text variant="text-md/semibold">{label}</Text>
-            <TextInput value={draft} placeholder={String(value)} keyboardType="number-pad" onChange={change} returnKeyType="done" />
-            <Text variant="text-xs/normal" color="text-muted">
-                ms
+            {/* 이름은 두 줄 높이로 맞춰서 양쪽 입력칸이 같은 높이에 오게 */}
+            <Text variant="text-md/semibold" numberOfLines={2} style={{ minHeight: 40 }}>
+                {label}
             </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                    <TextInput value={draft} placeholder={String(value)} keyboardType="number-pad" onChange={change} returnKeyType="done" />
+                </View>
+                <Text variant="text-md/medium" color="text-muted">
+                    ms
+                </Text>
+            </View>
         </Half>
     )
 }
