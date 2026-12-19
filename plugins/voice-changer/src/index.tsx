@@ -4,10 +4,10 @@ import { Design } from '@valenced/discord/design'
 import { callNativeMethod } from '@valenced/modules/native'
 import { getModuleWithImportedPath, lookupModuleWithImportedPath, waitForModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
 import { instead } from '@valenced/patcher'
-import { getModules, lookupModule } from '@valenced/modules/finders'
+import { getModules, lookupModule, lookupModules } from '@valenced/modules/finders'
 import { withProps } from '@valenced/modules/finders/filters'
 import { Children, cloneElement, createElement, isValidElement, useEffect, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { NativeModules, ScrollView, View } from 'react-native'
 import { Dial, DialButton } from './dial'
 
 /**
@@ -25,13 +25,131 @@ const VOICES: Array<{ id: string; label: string; short: string }> = [
     { id: 'deep', label: 'Deep man voice', short: 'Deep' },
     { id: 'baby', label: 'Baby voice', short: 'Baby' },
     { id: 'mommy', label: 'Mommy voice', short: 'Mommy' },
+    { id: 'l', label: 'L voice (Death Note)', short: 'L' },
     { id: 'bad', label: 'BAD VOICE (loud, cheap mic)', short: 'BAD' },
+    { id: 'custom', label: 'Custom (your own pitch and tone)', short: 'Custom' },
+    { id: 'learned', label: 'Learned voice (from a clip)', short: 'Learned' },
 ]
 
 let storage: any
 const voice = (): string => storage?.cache?.voice ?? 'off'
-const toast = (content: string) => (ToastActionCreators as any)?.open?.({ key: `vc-${Date.now()}`, content })
-const send = () => native('set', [voice()]).catch(() => {})
+let toastSeq = 0
+/** 디스코드 알림: open(키, { text }) (예전처럼 객체 하나만 넘기면 디스코드 알림 화면이 멈춘다) */
+const toast = (text: string) => {
+    try {
+        ;(ToastActionCreators as any)?.open?.(`vc-${Date.now()}-${toastSeq++}`, { text })
+    } catch {}
+}
+const customPitch = (): number => storage?.cache?.pitch ?? 6
+const customTone = (): number => storage?.cache?.tone ?? 3
+const send = () => native('set', [voice(), customPitch(), customTone()]).catch(() => {})
+
+/** 직접 맞춤 한 줄: 빼기, 값, 더하기 (반음 단위) */
+function Stepper({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+    const { Text, Button } = Design as any
+    const set = (v: number) => onChange(Math.max(-12, Math.min(12, v)))
+    return (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Text variant="text-md/semibold" style={{ flex: 1 }}>
+                {label}
+            </Text>
+            <Button text="−" size="sm" variant="secondary" onPress={() => set(value - 1)} />
+            <Text variant="text-md/bold" style={{ width: 44, textAlign: 'center' }}>
+                {value > 0 ? `+${value}` : `${value}`}
+            </Text>
+            <Button text="+" size="sm" variant="secondary" onPress={() => set(value + 1)} />
+        </View>
+    )
+}
+
+/** 직접 맞춤 조절 (설정 화면과 통화 화면 다이얼 창에서 같이 쓴다) */
+function CustomControls() {
+    return (
+        <View style={{ gap: 10 }}>
+            <Stepper
+                label="Pitch"
+                value={customPitch()}
+                onChange={v => {
+                    storage?.set?.({ ...(storage?.cache ?? {}), pitch: v }, true)
+                    send()
+                }}
+            />
+            <Stepper
+                label="Voice tone"
+                value={customTone()}
+                onChange={v => {
+                    storage?.set?.({ ...(storage?.cache ?? {}), tone: v }, true)
+                    send()
+                }}
+            />
+        </View>
+    )
+}
+
+/** 목소리 배우기: 바꾸고 싶은 목소리 파일 고르기, 내 목소리 녹음 */
+function LearnControls() {
+    const { Text, Button } = Design as any
+    const [info, setInfo] = useState<any>({})
+    const [busy, setBusy] = useState('')
+    const parse = (r: any) => (typeof r === 'string' ? JSON.parse(r || '{}') : (r ?? {}))
+    useEffect(() => {
+        native('learnInfo')
+            .then(r => setInfo(parse(r)))
+            .catch(() => {})
+    }, [])
+    const done = (r: any) => {
+        const o = parse(r)
+        if (o.error) toast(o.error)
+        else {
+            setInfo(o)
+            send()
+        }
+    }
+    const pickClip = async () => {
+        try {
+            const picker: any = (NativeModules as any)?.RNDocumentPicker
+            if (typeof picker?.pick !== 'function') return toast('No file picker')
+            const res: any = await picker.pick({ type: ['audio/*', 'video/*'], allowMultiSelection: false, copyTo: 'cachesDirectory', mode: 'import' })
+            const f = Array.isArray(res) ? res[0] : res
+            const path = String(f?.fileCopyUri ?? '')
+            if (!path) return
+            setBusy('Learning the clip…')
+            done(await native('learnTarget', [path]))
+        } catch (e: any) {
+            if (!String(e?.code ?? e?.message ?? e).includes('CANCEL')) toast(String(e?.message ?? e))
+        } finally {
+            setBusy('')
+        }
+    }
+    const recordMe = async () => {
+        setBusy('Recording, keep talking for 6 seconds…')
+        try {
+            done(await native('learnMe', [6]))
+        } catch (e: any) {
+            toast(String(e?.message ?? e))
+        } finally {
+            setBusy('')
+        }
+    }
+    const line = busy
+        ? busy
+        : [
+              info.targetHz ? `Clip ${info.targetHz} Hz` : 'No clip yet',
+              info.meHz ? `you ${info.meHz} Hz` : 'your voice not recorded',
+              info.pitch ? `pitch x${Number(info.pitch).toFixed(2)}, tone x${Number(info.tone).toFixed(2)}` : '',
+          ]
+              .filter(Boolean)
+              .join(', ')
+    return (
+        <View style={{ gap: 10 }}>
+            <Button text="Pick a voice clip" variant="secondary" disabled={!!busy} onPress={pickClip} />
+            <Button text="Record my voice" variant="secondary" disabled={!!busy} onPress={recordMe} />
+            <Text variant="text-sm/medium" color="text-muted">
+                {line}
+            </Text>
+        </View>
+    )
+}
 
 function SettingsPage() {
     storage?.use?.()
@@ -64,6 +182,8 @@ function SettingsPage() {
                 </Text>
             </View>
             <Dial voices={VOICES} value={voice()} onChange={pick} />
+            {voice() === 'custom' ? <CustomControls /> : null}
+            {voice() === 'learned' ? <LearnControls /> : null}
             <View style={{ gap: 4 }}>
                 <Text variant="heading-sm/bold">Test status</Text>
                 <Text variant="text-sm/medium" color="text-muted">
@@ -86,7 +206,7 @@ function SettingsPage() {
                 variant="secondary"
                 text="Copy test log"
                 onPress={() => {
-                    Clipboard.setString(`Voice Changer ${voice()}\n${JSON.stringify(st, null, 1)}\ncallButton ${JSON.stringify(barDiag)}`)
+                    Clipboard.setString(`Voice Changer ${voice()}\n${JSON.stringify(st, null, 1)}\ncallButton ${JSON.stringify(barDiag)}\nvoiceMessage ${JSON.stringify(vmDiag)}`)
                     toast('Copied')
                 }}
             />
@@ -101,6 +221,7 @@ function CallDial() {
         <DialButton
             voices={VOICES}
             value={voice()}
+            extra={voice() === 'custom' ? <CustomControls /> : null}
             onChange={id => {
                 storage?.set?.({ ...(storage?.cache ?? {}), voice: id }, true)
                 send()
@@ -365,6 +486,89 @@ function patchPanel(cleanup: (...f: Array<() => void>) => void) {
     }
 }
 
+/** 음성 메시지: 녹음이 끝나 파일이 나오면, 디스코드가 그 파일을 쓰기 전에 목소리를 바꿔 덮어쓴다 */
+const vmDiag: any = { found: false, stops: 0, last: null as any }
+const engines = new WeakMap<object, any>()
+
+function findPath(v: any): string | null {
+    if (typeof v === 'string' && (v.startsWith('/') || v.startsWith('file://'))) return v
+    if (v && typeof v === 'object') {
+        for (const k of ['path', 'filePath', 'uri', 'file', 'fileUri']) if (typeof v[k] === 'string') return findPath(v[k])
+    }
+    return null
+}
+
+function wrapEngine(e: any): any {
+    if (!e || (typeof e !== 'object' && typeof e !== 'function')) return e
+    const hit = engines.get(e)
+    if (hit) return hit
+    const p = new Proxy(e, {
+        get(t, k) {
+            const v = t[k]
+            if (k === 'stopLocalAudioRecording' && typeof v === 'function') {
+                return (cb: any, ...rest: any[]) =>
+                    v.call(
+                        t,
+                        (...out: any[]) => {
+                            vmDiag.stops++
+                            const path = out.map(findPath).find(Boolean)
+                            vmDiag.last = { args: out.map(a => (typeof a === 'object' ? Object.keys(a ?? {}).join(',') : typeof a)), path }
+                            const done = () => {
+                                try {
+                                    cb?.(...out)
+                                } catch {}
+                            }
+                            if (!path || voice() === 'off') return done()
+                            native('processFile', [path, voice()])
+                                .then(r => {
+                                    vmDiag.last.result = r
+                                })
+                                .catch(err => {
+                                    vmDiag.last.result = String(err)
+                                })
+                                .finally(done)
+                        },
+                        ...rest,
+                    )
+            }
+            return typeof v === 'function' ? v.bind(t) : v
+        },
+    })
+    engines.set(e, p)
+    return p
+}
+
+function patchVoiceMessages(cleanup: (...f: Array<() => void>) => void) {
+    const patch = (mod: any) => {
+        if (!mod || typeof mod.getVoiceEngine !== 'function' || mod.__vcVM) return
+        mod.__vcVM = true
+        vmDiag.found = true
+        cleanup(
+            instead(mod, 'getVoiceEngine', function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+                const e = orig.apply(this, args)
+                try {
+                    return wrapEngine(e)
+                } catch {
+                    return e
+                }
+            }) as any,
+            () => {
+                mod.__vcVM = false
+            },
+        )
+    }
+    try {
+        for (const [m] of (lookupModules(withProps('getVoiceEngine') as any) as any) ?? []) patch(m)
+    } catch (e) {
+        barDiag.err.push(`vm lookup: ${e}`)
+    }
+    try {
+        keep(getModules(withProps('getVoiceEngine') as any, (m: any) => patch(m), { max: 5 } as any))
+    } catch (e) {
+        barDiag.err.push(`vm getModules: ${e}`)
+    }
+}
+
 function patchCallBar(cleanup: (...f: Array<() => void>) => void) {
     const patch = (mod: any) => {
         if (!mod || typeof mod.default !== 'function' || mod.__vcDial) return
@@ -453,6 +657,9 @@ export default plugin({
         }
         try {
             patchDrawer(cleanup)
+        } catch {}
+        try {
+            patchVoiceMessages(cleanup)
         } catch {}
         try {
             patchPanel(cleanup)

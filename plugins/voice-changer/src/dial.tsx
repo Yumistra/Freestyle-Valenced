@@ -180,7 +180,7 @@ export function Dial({ voices, value, onChange, size = 260 }: { voices: DialVoic
 }
 
 /** 통화 아래 버튼 줄에 넣는 작은 다이얼 버튼. 누르면 다이얼이 뜬다 */
-export function DialButton({ voices, value, onChange }: { voices: DialVoice[]; value: string; onChange: (id: string) => void }) {
+export function DialButton({ voices, value, onChange, extra }: { voices: DialVoice[]; value: string; onChange: (id: string) => void; extra?: any }) {
     const [open, setOpen] = useState(false)
     const n = voices.length
     const cur = Math.max(0, voices.findIndex(v => v.id === value))
@@ -216,8 +216,9 @@ export function DialButton({ voices, value, onChange }: { voices: DialVoice[]; v
                     <Pressable style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }} onPress={close} />
                     <View style={{ alignItems: 'center', gap: 4 }}>
                         <Text style={{ color: '#ffffff', fontSize: 18, fontWeight: '700' }}>Voice Changer</Text>
-                        <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 13 }}>Turn the dial to change your voice</Text>
+                        <Text style={{ color: 'rgba(255,255,255,0.6)', fontSize: 13, textAlign: 'center', paddingHorizontal: 24 }}>Turn the dial to change your voice</Text>
                         <Dial voices={voices} value={value} onChange={onChange} />
+                        {extra ? <View style={{ alignSelf: 'stretch', marginHorizontal: 24, marginBottom: 12, padding: 14, borderRadius: 16, backgroundColor: 'rgba(20,20,24,0.85)' }}>{extra}</View> : null}
                         <Pressable onPress={close} style={{ paddingHorizontal: 28, paddingVertical: 10, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.12)' }}>
                             <Text style={{ color: '#ffffff', fontSize: 15, fontWeight: '600' }}>Done</Text>
                         </Pressable>
