@@ -5,7 +5,7 @@
 	"description": "Original quality uploads, compressed only when needed.",
 	"author": "Yumistra",
 	"icon": "ImageIcon",
-	"version": "1.2.11",
+	"version": "1.2.12",
 	"dependencies": {
 		"valenced.api": {},
 		"discord": {}
