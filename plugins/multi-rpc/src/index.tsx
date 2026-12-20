@@ -5,6 +5,7 @@ import { withProps } from '@valenced/modules/finders/filters'
 import { useEffect, useRef, useState } from 'react'
 import TableRowAssetIcon from '@valenced/components/TableRowAssetIcon'
 import { Stores } from '@valenced/discord/flux'
+import { instead } from '@valenced/patcher'
 import { lookupGeneratedIconComponent } from '@valenced/utils/discord'
 import {
 	Animated,
@@ -199,6 +200,8 @@ function send(socketId: string, pid: number, activity: any) {
 		pid,
 		socketId,
 	})
+	if (activity) sentAct.set(socketId, activity)
+	else sentAct.delete(socketId)
 }
 
 const isImageUrl = (v?: string) =>
@@ -414,6 +417,66 @@ const socketOf = new Map<string, string>()
 const created = new Map<string, number>()
 /** Next socketId: counts down so newer activities sort first among integer keys (kept below 2^32 - 1) */
 let nextSocket = 4000000000
+/** Last activity sent under each socketId (to recognize it in what Discord sends to the server) */
+const sentAct = new Map<string, any>()
+
+/** Called with the activities of every presence update Discord sends to the server */
+const presenceWatchers = new Set<(acts: any[]) => void>()
+let unwatchSocket: (() => void) | undefined
+function watchPresence() {
+	if (unwatchSocket) return
+	try {
+		const socket = (Stores as any).GatewayConnectionStore?.getSocket?.()
+		const proto = socket && Object.getPrototypeOf(socket)
+		if (typeof proto?.presenceUpdate !== 'function') return
+		const un = instead(
+			proto,
+			'presenceUpdate',
+			function (this: any, args: any[], orig: any) {
+				for (const w of [...presenceWatchers])
+					try {
+						w(Array.isArray(args[2]) ? args[2] : [])
+					} catch {}
+				return orig.apply(this, args)
+			},
+		)
+		unwatchSocket = () => {
+			unwatchSocket = undefined
+			un()
+		}
+	} catch {}
+}
+
+const sameActivity = (a: any, b: any) =>
+	a?.type === b?.type &&
+	a?.name === b?.name &&
+	(a?.application_id ?? null) === (b?.application_id ?? null)
+
+/**
+ * Resolves once Discord has sent the server a presence without these activities.
+ * Past 5 presence updates per 20 s Discord holds the rest back and sends only the latest. If removing an
+ * activity and creating it again land in the same update, the server never sees it go away, keeps its old
+ * created_at, and the order doesn't change. Register before sending the removal (it can go out at once).
+ */
+function removalSent(gone: any[]): Promise<void> {
+	if (!gone.length) return Promise.resolve()
+	watchPresence()
+	return new Promise(resolve => {
+		const check = (acts: any[]) => {
+			if (!gone.some(g => acts.some(a => sameActivity(a, g)))) done()
+		}
+		const done = () => {
+			presenceWatchers.delete(check)
+			clearTimeout(timer)
+			resolve()
+		}
+		presenceWatchers.add(check)
+		// Nothing seen (no socket hook, or not connected): Discord's window is 20 s
+		const timer = setTimeout(done, 21000)
+	})
+}
+/** Removals still on their way to the server; creating must wait for them */
+let pendingRemoval: Promise<void> = Promise.resolve()
 
 /** Activities Discord currently holds for us (socketId → entry), or null if the store can't be found */
 function localActivities(): Record<string, unknown> | null {
@@ -490,6 +553,12 @@ async function apply() {
 		send(socketOf.get(b.key) as string, b.pid, b.activity)
 	}
 	// Remove the ones that are out of order, then create them bottom to top
+	const redo: any[] = []
+	for (let i = 0; i <= top; i++) {
+		const sid = socketOf.get(built[i].key)
+		if (sid && live.has(sid)) redo.push(sentAct.get(sid) ?? built[i].activity)
+	}
+	const flushed = removalSent(redo)
 	for (let i = 0; i <= top; i++) {
 		const sid = socketOf.get(built[i].key)
 		if (sid) {
@@ -497,6 +566,12 @@ async function apply() {
 			forget(sid)
 		}
 	}
+	rememberSent([...live.keys()])
+	const ready = Promise.all([pendingRemoval, flushed]).then(() => {})
+	pendingRemoval = ready
+	await ready
+	// A newer run creates them instead (it waits for these removals too)
+	if (my !== runId) return
 	for (let i = top; i >= 0; i--) {
 		const b = built[i]
 		const sid = String(nextSocket--)
@@ -519,6 +594,7 @@ function clearAll() {
 	live.clear()
 	created.clear()
 	socketOf.clear()
+	sentAct.clear()
 }
 
 // ── Settings screen ───────────────────────────────────────────────────
@@ -1468,6 +1544,8 @@ export default plugin({
 			clearTimeout(reconnect)
 			clearInterval(refresh)
 			clearAll()
+			unwatchSocket?.()
+			for (const w of [...presenceWatchers]) w([])
 		})
 	},
 	SettingsComponent: SettingsPage,
