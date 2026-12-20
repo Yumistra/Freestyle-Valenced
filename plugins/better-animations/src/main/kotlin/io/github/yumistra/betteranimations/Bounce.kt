@@ -19,37 +19,37 @@ import kotlin.math.min
 import kotlin.math.sign
 
 /**
- * 목록 끝에서 iOS 처럼 고무줄로 늘어났다가 튕겨 돌아오기. 채팅뿐 아니라 스크롤되는 모든 목록에서.
+ * iOS-style rubber-band stretch and bounce back at list ends. In every scrolling list, not just chat.
  *
- *  - 끌기: 목록이 끝(맨 아래·맨 위, 가로 목록은 왼쪽·오른쪽)에서 더 끌리면 손가락을 따라가되 멀수록 덜 따라간다
- *    (UIScrollView 의 rubber band: offset = (1 - 1 / (x * 0.55 / d + 1)) * d, d = 목록 길이).
- *    되돌아 끌면 늘어난 만큼 먼저 줄어든 뒤 스크롤된다.
- *  - 놓기: 임계 감쇠 스프링으로 제자리로.
- *  - 빠르게 스크롤하다 끝에 부딪히면: 그 속도로 살짝 넘어갔다가 돌아온다 (EdgeEffect.onAbsorb 로 알 수 있다).
- * 안드로이드의 늘어나는·빛나는 효과(EdgeEffect)는 튕기는 목록에서만 끈다.
+ *  - Drag: when dragged past an end (bottom/top, or left/right for horizontal lists), it follows the finger less the farther it goes
+ *    (UIScrollView's rubber band: offset = (1 - 1 / (x * 0.55 / d + 1)) * d, d = list length).
+ *    Dragging back first shrinks the stretch, then scrolls.
+ *  - Release: back into place with a critically damped spring.
+ *  - Hitting an end while flinging: overshoots slightly at that speed and returns (detected via EdgeEffect.onAbsorb).
+ * Android's stretch/glow effect (EdgeEffect) is disabled only on bouncing lists.
  *
- * 대상: RecyclerView (디스코드 채팅·네이티브 목록), ScrollView·HorizontalScrollView (React Native 의 모든 스크롤 목록).
- * UIScrollView 처럼 내용이 화면보다 길어서 스크롤할 수 있는 목록만 튕긴다.
+ * Targets: RecyclerView (Discord chat and native lists), ScrollView/HorizontalScrollView (every React Native scroll list).
+ * Like UIScrollView, only lists whose content is longer than the viewport (i.e. scrollable) bounce.
  *
- * 움직임은 목록의 animationMatrix(안드로이드 10+)로 그린다. 위치 값(translation)을 건드리지 않아 다른 효과와 겹치지 않는다.
- * 끄는 동안 쓴(늘어나는 데 들어간) 손가락 이동은 터치 좌표에서 빼서 목록이 그만큼 스크롤하지 않게 한다.
+ * Motion is drawn with the list's animationMatrix (Android 10+). Position values (translation) aren't touched, so it doesn't clash with other effects.
+ * Finger movement spent on stretching while dragging is subtracted from touch coordinates so the list doesn't scroll by that much.
  */
 internal class Bounce(private val recycler: Recycler?, private val enabled: (View) -> Boolean) {
     val supported = Build.VERSION.SDK_INT >= 29
 
     private class State {
-        /** 0 = 아직 모름·튕기지 않음, 1 = 세로, 2 = 가로 */
+        /** 0 = unknown / doesn't bounce, 1 = vertical, 2 = horizontal */
         var axis = 0
-        /** 끝을 넘어 끈 손가락 거리 (부호: + 앞쪽 끝(위·왼쪽)에서 뒤로, - 뒤쪽 끝에서 앞으로) */
+        /** Finger distance dragged past the end (sign: + from the leading end (top/left) backward, - from the trailing end forward) */
         var pull = 0f
-        /** 지금 그려진 위치 (px) */
+        /** Currently drawn position (px) */
         var offset = 0f
-        /** 이번 손가락에서 늘어나는 데 쓴 이동량 (터치 좌표에서 뺀다) */
+        /** Movement spent on stretching during this gesture (subtracted from touch coordinates) */
         var shift = 0f
         var last = 0f
         var downX = 0f
         var downY = 0f
-        /** 목록이 끌기를 시작했는지 (RecyclerView 가 아닌 목록은 손가락이 일정 거리 움직이면) */
+        /** Whether the list started dragging (for non-RecyclerView lists, once the finger moves a certain distance) */
         var dragging = false
         var lastTime = -1L
         var lastAction = -1
@@ -59,12 +59,12 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
 
     private val states = WeakHashMap<View, State>()
     private val lists = WeakHashMap<View, Boolean>()
-    /** EdgeEffect → 그걸 쓰는 목록 (못 찾은 것도 NONE 으로 기억해서 다시 안 찾는다) */
+    /** EdgeEffect → the list using it (misses are remembered as NONE so they're not looked up again) */
     private val owners = WeakHashMap<EdgeEffect, Any>()
     private val NONE = Any()
     private val matrix = Matrix()
 
-    /** RecyclerView 의 EdgeEffect 필드들 (앱 클래스라 리플렉션으로 읽을 수 있다) */
+    /** RecyclerView's EdgeEffect fields (app classes, so readable via reflection) */
     private val edgeFields: List<Field> by lazy {
         val out = ArrayList<Field>()
         var c: Class<*>? = recycler?.rv
@@ -85,13 +85,13 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
     fun register(list: View) {
         if (!supported || lists.containsKey(list)) return
         lists[list] = true
-        // 끝에 부딪힌 속도를 받으려면 넘침 효과가 켜져 있어야 한다 (그려지는 건 아래에서 막는다)
+        // Overscroll must be enabled to receive the speed at which the edge was hit (drawing it is blocked below)
         if (enabled(list) && list.overScrollMode == View.OVER_SCROLL_NEVER) list.overScrollMode = View.OVER_SCROLL_ALWAYS
     }
 
     private fun state(list: View) = states.getOrPut(list) { State() }
 
-    // ── 방향 ────────────────────────────────────────────────────────
+    // ── Direction ────────────────────────────────────────────────────────
 
     private fun axisOf(list: View): Int = when {
         list.canScrollVertically(1) || list.canScrollVertically(-1) -> 1
@@ -105,7 +105,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
 
     private fun posOf(ev: MotionEvent, axis: Int) = if (axis == 2) ev.x else ev.y
 
-    // ── 고무줄 ──────────────────────────────────────────────────────
+    // ── Rubber band ──────────────────────────────────────────────────────
 
     private fun rubber(x: Float, d: Float): Float {
         if (d <= 0f) return 0f
@@ -113,7 +113,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
         return sign(x) * (1f - 1f / (a * RUBBER / d + 1f)) * d
     }
 
-    /** rubber 의 반대 (그려진 위치 → 끈 거리) */
+    /** Inverse of rubber (drawn position → dragged distance) */
     private fun unrubber(o: Float, d: Float): Float {
         if (d <= 0f) return 0f
         val a = min(abs(o), d * 0.98f)
@@ -138,7 +138,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
     }
 
     /**
-     * 임계 감쇠 스프링으로 0 까지 (x0: 시작 위치, v0: 시작 속도 px/s).
+     * Critically damped spring to 0 (x0: start position, v0: start velocity px/s).
      * x(t) = (x0 + (v0 + ω·x0)·t)·e^(−ωt)
      */
     private fun spring(list: View, s: State, x0: Float, v0: Float, omega: Float) {
@@ -158,16 +158,16 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
         a.start()
     }
 
-    // ── 끌기 ────────────────────────────────────────────────────────
+    // ── Dragging ────────────────────────────────────────────────────────
 
     /**
-     * 목록이 이 터치를 처리하기 전에 (onInterceptTouchEvent·onTouchEvent 둘 다).
-     * 돌려준 만큼 터치 좌표를 옮겼다 (처리 뒤 restore 로 되돌린다)
+     * Before the list handles this touch (both onInterceptTouchEvent and onTouchEvent).
+     * The touch coordinates were shifted by the returned amount (restored afterwards with restore)
      */
     fun before(list: ViewGroup, ev: MotionEvent): Float {
         if (!supported || !enabled(list)) return 0f
         val s = state(list)
-        // 같은 터치가 onInterceptTouchEvent → onTouchEvent 로 두 번 올 수 있어서 한 번만 계산
+        // The same touch can arrive twice (onInterceptTouchEvent → onTouchEvent), so compute only once
         val action = ev.actionMasked
         val pos = if (s.axis == 2) ev.x else ev.y
         val fresh = ev.eventTime != s.lastTime || action != s.lastAction || (action == MotionEvent.ACTION_MOVE && pos != s.lastPos)
@@ -177,7 +177,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
             track(list, s, ev)
             s.lastPos = if (s.axis == 2) ev.x else ev.y
         }
-        // UP 까지 같은 만큼 옮긴다 (속도 계산이 튀지 않게). 다음 DOWN 에서 0 으로
+        // Keep the same shift until UP (so velocity tracking doesn't jump). Reset to 0 on the next DOWN
         val shift = s.shift
         if (shift != 0f) {
             if (s.axis == 2) ev.offsetLocation(-shift, 0f) else ev.offsetLocation(0f, -shift)
@@ -185,7 +185,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
         return shift
     }
 
-    /** 이 목록이 가로로 튕기는지 (restore 에 넘긴다) */
+    /** Whether this list bounces horizontally (passed to restore) */
     fun horizontal(list: View) = states[list]?.axis == 2
 
     fun restore(ev: MotionEvent, shift: Float, horizontal: Boolean) {
@@ -199,7 +199,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
             s.dragging = recycler.scrollState(list) == DRAGGING
             return s.dragging
         }
-        // ScrollView 등: 스크롤 방향으로 손가락이 터치 기준 거리보다 많이 움직이면 끌기 시작
+        // ScrollView etc.: start dragging once the finger moves more than the touch slop in the scroll direction
         val slop = ViewConfiguration.get(list.context).scaledTouchSlop
         val along = if (s.axis == 2) ev.x - s.downX else ev.y - s.downY
         val across = if (s.axis == 2) ev.y - s.downY else ev.x - s.downX
@@ -214,15 +214,15 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
                 s.dragging = false
                 s.downX = ev.x
                 s.downY = ev.y
-                // 튕기는 중이면 그 방향 그대로, 아니면 지금 스크롤할 수 있는 방향
+                // While bouncing keep that direction, otherwise whichever direction can scroll now
                 if (s.anim == null && s.offset == 0f) s.axis = axisOf(list)
                 s.last = posOf(ev, s.axis)
-                // 튕기는 중에 잡으면 그 자리에서 이어서 끈다
+                // Grabbing mid-bounce continues dragging from there
                 if (s.anim != null || s.offset != 0f) {
                     stop(s)
                     s.pull = unrubber(s.offset, lengthOf(list, s.axis))
-                    // 늘어난 그림(animationMatrix)은 터치 위치 계산에 안 들어간다. 그대로 두면 튕기는 중에 누른 줄이 아니라
-                    // 그 자리에 원래 있던 줄이 눌린다 → 그린 만큼 터치 좌표를 옮겨서 보이는 줄이 눌리게
+                    // The stretched drawing (animationMatrix) isn't included in hit testing. Left as is, pressing during a bounce would hit
+                    // the row originally at that spot rather than the visible one → shift touch coordinates by the drawn offset so the visible row is pressed
                     s.shift = s.offset
                 } else {
                     s.pull = 0f
@@ -235,17 +235,17 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
                 val d = p - s.last
                 s.last = p
                 if (d == 0f) return
-                // 목록이 실제로 끌기를 시작한 뒤에만 (그전엔 눌림·길게 누르기가 그대로 가게)
+                // Only after the list actually started dragging (before that, presses and long presses go through unchanged)
                 if (s.pull == 0f && !startedDragging(list, s, ev)) return
-                // 끝에서 늘이는 중에 그쪽으로 내용이 더 생겼다 (예: 위로 계속 올리다 옛 메시지가 로드됨).
-                // 계속 늘이고 있으면 손가락이 고무줄에만 쓰여 목록이 막힌 것처럼 된다 → 목록에 넘겨준다
+                // More content appeared at the end being stretched (e.g. older messages loaded while pulling up).
+                // If stretching continued, the finger would only feed the rubber band and the list would seem stuck → hand it over to the list
                 if (s.pull != 0f && canScroll(list, s.axis, if (s.pull > 0f) -1 else 1)) {
                     handOff(list, s)
                     return
                 }
                 var used: Float
                 if (s.pull == 0f) {
-                    // 손가락이 앞쪽으로(+) 가면 앞쪽 끝, 뒤쪽으로(−) 가면 뒤쪽 끝
+                    // Finger moving forward (+) means the leading end, backward (−) the trailing end
                     val atEdge = if (d > 0f) !canScroll(list, s.axis, -1) else !canScroll(list, s.axis, 1)
                     if (!atEdge) return
                     s.pull = d
@@ -256,7 +256,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
                         s.pull = next
                         used = d
                     } else {
-                        // 제자리를 지나 반대로: 남는 만큼은 목록이 스크롤한다
+                        // Past the rest position in the other direction: the list scrolls by the remainder
                         used = -s.pull
                         s.pull = 0f
                     }
@@ -275,9 +275,9 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
     }
 
     /**
-     * 늘어난 만큼을 실제 스크롤로 바꾼다: 그림 위치를 0 으로 하고 목록을 같은 거리만큼 그 끝 쪽으로 스크롤해서
-     * 화면의 내용은 제자리에 있고, 이어지는 손가락 이동은 목록이 스크롤한다.
-     * 새로 생긴 내용이 늘어난 거리보다 짧으면 남은 만큼만 스프링으로 돌아온다.
+     * Converts the stretch into real scrolling: set the drawn offset to 0 and scroll the list the same distance toward that end,
+     * so on-screen content stays put and further finger movement scrolls the list.
+     * If the new content is shorter than the stretch, only the remainder springs back.
      */
     private fun handOff(list: ViewGroup, s: State) {
         val offset = s.offset
@@ -289,13 +289,13 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
             moved = scrollKeeping(list, s.axis, offset)
         } catch (t: Throwable) {
         }
-        // 남은 거리 (넘치거나 반대로 가면 0, 하나도 못 움직였으면 그대로)
+        // Remaining distance (0 if it overflowed or went the other way, unchanged if nothing moved)
         val left = (offset - moved).let { if (sign(it) != sign(offset) || abs(it) < 0.5f) 0f else it }
         draw(list, s, left)
         if (left != 0f) spring(list, s, left, 0f, OMEGA_RELEASE)
     }
 
-    /** 목록을 offset 만큼 그 끝 쪽으로 스크롤하고, 내용이 실제로 움직인 거리 (+ = 아래·오른쪽으로) */
+    /** Scrolls the list toward that end by offset and returns how far the content actually moved (+ = down/right) */
     private fun scrollKeeping(list: ViewGroup, axis: Int, offset: Float): Float {
         val amount = -offset.toInt()
         if (amount == 0) return 0f
@@ -305,7 +305,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
             if (vertical) list.scrollBy(0, amount) else list.scrollBy(amount, 0)
             return -((if (vertical) list.scrollY else list.scrollX) - before).toFloat()
         }
-        // RecyclerView 는 scrollY 가 늘 0 이라 끝 쪽 줄의 위치로 잰다 (안쪽으로 움직이니 떨어져 나가지 않는다)
+        // RecyclerView's scrollY is always 0, so measure by the position of the row at that end (it moves inward, so it won't detach)
         var edge: View? = null
         for (i in 0 until list.childCount) {
             val c = list.getChildAt(i)
@@ -323,11 +323,11 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
         return ((if (vertical) edge.top else edge.left) - before).toFloat()
     }
 
-    // ── 끝에 부딪힘 (EdgeEffect) ───────────────────────────────────────
+    // ── Hitting the end (EdgeEffect) ───────────────────────────────────────
 
     /**
-     * 지금 EdgeEffect 를 쓰고 있는 ScrollView 들 (그 목록의 터치·그리기·스크롤 계산 중에만 쌓인다).
-     * 안드로이드 ScrollView 의 EdgeEffect 필드는 숨은 API 라 읽지 않고, "누가 부르는 중인지"로 주인을 찾는다.
+     * ScrollViews currently using an EdgeEffect (only pushed while that list is handling touch, drawing or scroll computation).
+     * Android ScrollView's EdgeEffect fields are hidden API, so instead of reading them we find the owner by "who is calling right now".
      */
     private val frames = ArrayList<View>()
 
@@ -341,13 +341,13 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
         if (i >= 0) frames.removeAt(i)
     }
 
-    /** 이 빛의 주인 목록 (튕기는 목록이 아니면 null) */
+    /** The list owning this glow (null if it isn't a bouncing list) */
     fun ownerOf(e: EdgeEffect): View? {
         if (!supported) return null
         val known = owners[e]
         if (known is View) return known.takeIf { enabled(it) }
         if (known == null && lists.isNotEmpty()) {
-            // RecyclerView: 필드로 확인
+            // RecyclerView: check via fields
             for (list in lists.keys.toList()) {
                 if (!isRecycler(list)) continue
                 for (f in edgeFields) {
@@ -361,7 +361,7 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
             }
             (owners[e] as? View)?.let { return it.takeIf { v -> enabled(v) } }
         }
-        // ScrollView: 지금 부르는 중인 목록
+        // ScrollView: the list currently calling
         val top = frames.lastOrNull() ?: run {
             if (known == null) owners[e] = NONE
             return null
@@ -370,27 +370,27 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
         return top.takeIf { enabled(it) }
     }
 
-    /** 빠르게 스크롤하다 끝에 닿음 (velocity: px/s, 크기만) */
+    /** Hit the end while flinging (velocity: px/s, magnitude only) */
     fun absorb(list: View, velocity: Int) {
         if (!enabled(list)) return
         val s = state(list)
         if (s.pull != 0f) return
-        // 손가락으로 튕긴 스크롤만 (최근 3초 안에 만졌을 때).
-        // 새 메시지가 오면 디스코드가 스스로 맨 아래로 굴리는데, 그게 끝에 닿아도 튕기면 채팅이 위로 튀었다가 돌아온다
+        // Only finger flings (touched within the last 3 seconds).
+        // When a new message arrives Discord scrolls to the bottom itself; bouncing on that would make chat jump up and back
         if (s.lastTime < 0 || android.os.SystemClock.uptimeMillis() - s.lastTime > 3000L) return
         if (s.axis == 0) s.axis = axisOf(list)
         if (s.axis == 0) return
-        // 뒤쪽 끝이면 내용이 앞으로(−), 앞쪽 끝이면 뒤로(+)
+        // At the trailing end content moves forward (−), at the leading end backward (+)
         val dir = if (!canScroll(list, s.axis, 1)) -1f else 1f
         val len = lengthOf(list, s.axis)
-        // 최대로 넘어가는 거리: v / (ω·e). 너무 멀리 가지 않게 길이 비율로 묶는다
+        // Maximum overshoot distance: v / (ω·e). Capped as a fraction of length so it doesn't go too far
         val maxV = MAX_OVERSHOOT * len * OMEGA_ABSORB * E
         val v = min(abs(velocity).toFloat(), maxV)
         if (v < 50f) return
         spring(list, s, s.offset, dir * v, OMEGA_ABSORB)
     }
 
-    /** 설정을 끄거나 플러그인을 멈출 때 */
+    /** When the setting is turned off or the plugin stops */
     fun reset() {
         for ((list, s) in states) {
             stop(s)
@@ -404,15 +404,15 @@ internal class Bounce(private val recycler: Recycler?, private val enabled: (Vie
     }
 
     companion object {
-        /** UIScrollView 의 고무줄 계수 */
+        /** UIScrollView's rubber band coefficient */
         const val RUBBER = 0.55f
-        /** 놓았을 때 돌아오는 스프링 (rad/s). 클수록 빨리 */
+        /** Spring back after release (rad/s). Larger is faster */
         const val OMEGA_RELEASE = 13f
-        /** 끝에 부딪혀 튕길 때 */
+        /** When bouncing off the end */
         const val OMEGA_ABSORB = 10.5f
-        /** 거의 멈출 때까지 (ω·t) */
+        /** Until almost stopped (ω·t) */
         const val SETTLE = 7f
-        /** 부딪혀 넘어가는 최대 거리 (목록 길이 비율) */
+        /** Maximum overshoot when hitting the end (fraction of list length) */
         const val MAX_OVERSHOOT = 0.14f
         const val E = 2.7182817f
         const val DRAGGING = 1

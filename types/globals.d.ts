@@ -1,4 +1,4 @@
-// 에디터용 최소 타입. 실제 API는 Valenced가 런타임에 `valenced` 전역으로 넘겨준다
+// Minimal types for the editor. The real API is passed in by Valenced at runtime as the `valenced` global
 declare function plugin<T extends object>(options: T): T
 declare module '@valenced/*'
 declare module 'react-native'

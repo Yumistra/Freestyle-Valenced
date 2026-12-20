@@ -3,11 +3,11 @@ package io.github.yumistra.messagelogger
 import java.io.File
 
 /**
- * Message Logger(예전 ID yumistra.message-logger)에서 옮겨 오기.
- * Valenced 저장 위치: files/valenced/plugins/storage/<슬롯>/<플러그인 ID>/
- * 같은 슬롯, 다른 슬롯 순서로 예전 플러그인 폴더를 찾아
- *  - 네이티브 파일(알림 기록, 알림 앱 기록)은 이쪽 폴더로 옮기고
- *  - JS 저장 파일(.json, 로그와 설정)의 내용을 돌려준다 (JS 가 합친다)
+ * Migrating from Message Logger (old ID yumistra.message-logger).
+ * Valenced storage location: files/valenced/plugins/storage/<slot>/<plugin ID>/
+ * Looks for the old plugin folder in the same slot, then other slots, and
+ *  - moves native files (notification records, companion records) to this folder
+ *  - returns the contents of JS storage files (.json, logs and settings) (JS merges them)
  */
 internal object Migrate {
     const val OLD = "yumistra.message-logger"
@@ -54,7 +54,7 @@ internal object Migrate {
         }
     }
 
-    /** 로그나 설정이 든 JSON 파일 (가장 큰 것) */
+    /** The JSON file holding logs or settings (the largest one) */
     private fun findJson(d: File, depth: Int): String {
         val files = d.listFiles() ?: return ""
         var best = ""

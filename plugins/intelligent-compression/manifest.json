@@ -3,12 +3,16 @@
 	"id": "yumistra.intelligent-compression",
 	"name": "Intelligent Compression",
 	"description": "Original quality uploads, compressed only when needed.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "ImageIcon",
 	"version": "1.2.12",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js",

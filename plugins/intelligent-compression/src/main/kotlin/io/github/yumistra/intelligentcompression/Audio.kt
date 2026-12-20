@@ -15,10 +15,10 @@ import java.util.ArrayList
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 디스코드 변환기는 영상만 다시 인코딩하고 소리는 그대로 옮긴다.
- * 그래서 변환이 끝난 파일의 소리만 AAC 로 다시 인코딩해서(목표 비트레이트), 영상은 그대로 복사해 새 MP4 로 묶는다.
- *  - 소리 트랙이 없으면 그대로 돌려준다
- *  - 낮은 비트레이트(56kbps 이하)면 모노로 합친다
+ * Discord's transcoder only re-encodes video and copies audio as is.
+ * So only the audio of the transcoded file is re-encoded to AAC (target bitrate), and the video is copied unchanged into a new MP4.
+ *  - Returned unchanged if there's no audio track
+ *  - Downmixed to mono at low bitrates (56 kbps or less)
  */
 internal object Audio {
     private val jobs = ConcurrentHashMap<String, String>()
@@ -93,11 +93,11 @@ internal object Audio {
         val videoFormat = if (videoIdx >= 0) probe.getTrackFormat(videoIdx) else null
         probe.release()
 
-        // 1. 소리: 풀어서(PCM) 다시 AAC 로. 결과는 메모리에 모아 둔다 (목표 비트레이트라 작다)
+        // 1. Audio: decode (PCM) and re-encode to AAC. Results are kept in memory (small at the target bitrate)
         val encoded = ArrayList<Sample>()
         val outFormat = transcodeAudio(uri, audioIdx, audioFormat, bitrate, encoded)
 
-        // 2. 묶기: 영상 그대로 + 새 소리
+        // 2. Mux: video as is + new audio
         val ctx = Ctx.context ?: throw IllegalStateException("no context")
         val dir = File(File(ctx.cacheDir, "intelligent-compression"), "" + System.currentTimeMillis())
         dir.mkdirs()
@@ -120,7 +120,7 @@ internal object Audio {
             val aTrack = muxer.addTrack(outFormat)
             muxer.start()
             val info = MediaCodec.BufferInfo()
-            // 영상과 소리를 시간 순서로 섞어서 쓴다 (재생기가 처음부터 읽기 좋게)
+            // Interleave video and audio in time order (so players can read it from the start)
             var ai = 0
             if (vTrack >= 0) {
                 val ex = extractor(uri)
@@ -174,7 +174,7 @@ internal object Audio {
         var inputDone = false
         var decodeDone = false
         var encodeDone = false
-        // 인코더에 넣을 PCM (디코더 출력 크기와 인코더 입력 크기가 달라서 모아 두고 나눠 넣는다)
+        // PCM for the encoder (decoder output and encoder input sizes differ, so buffer and feed in pieces)
         var pending: ByteArray = ByteArray(0)
         var pendingOff = 0
         var framesIn = 0L
@@ -182,7 +182,7 @@ internal object Audio {
         try {
             var guard = 0L
             while (!encodeDone && guard++ < 50_000_000L) {
-                // 디코더에 압축된 소리 넣기
+                // Feed compressed audio to the decoder
                 if (!inputDone) {
                     val ib = decoder.dequeueInputBuffer(TIMEOUT_US)
                     if (ib >= 0) {
@@ -197,7 +197,7 @@ internal object Audio {
                         }
                     }
                 }
-                // 디코더에서 PCM 꺼내기 (인코더가 다 받아 갔을 때만)
+                // Take PCM out of the decoder (only once the encoder has consumed everything)
                 if (!decodeDone && pendingOff >= pending.size) {
                     val ob = decoder.dequeueOutputBuffer(info, TIMEOUT_US)
                     if (ob == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -231,7 +231,7 @@ internal object Audio {
                     if (decodeDone) throw IllegalStateException("no audio decoded")
                     continue
                 }
-                // 인코더에 PCM 넣기
+                // Feed PCM to the encoder
                 if (!eosQueued && (pendingOff < pending.size || decodeDone)) {
                     val ib = enc.dequeueInputBuffer(TIMEOUT_US)
                     if (ib >= 0) {
@@ -249,7 +249,7 @@ internal object Audio {
                         if (last) eosQueued = true
                     }
                 }
-                // 인코더에서 AAC 꺼내기
+                // Take AAC out of the encoder
                 val ob = enc.dequeueOutputBuffer(encInfo, TIMEOUT_US)
                 if (ob == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     encFormat = enc.outputFormat
@@ -281,7 +281,7 @@ internal object Audio {
         return encFormat ?: throw IllegalStateException("audio encoder gave no format")
     }
 
-    /** 16비트 PCM 채널 맞추기 (모노로 합치기) */
+    /** Matches 16-bit PCM channels (downmix to mono) */
     private fun mix(raw: ByteArray, inCh: Int, outCh: Int): ByteArray {
         if (inCh == outCh || inCh <= 0) return raw
         val frames = raw.size / (2 * inCh)
@@ -290,7 +290,7 @@ internal object Audio {
         while (f < frames) {
             var c = 0
             while (c < outCh) {
-                // outCh 가 1 이면 전부 평균, 2 면 앞 두 채널
+                // If outCh is 1, average everything; if 2, the first two channels
                 var sum = 0
                 var n = 0
                 var k = if (outCh == 1) 0 else c

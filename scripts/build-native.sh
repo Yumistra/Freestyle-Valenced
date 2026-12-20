@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 네이티브(Kotlin) 부분이 있는 플러그인(plugins/<이름>/src/main)을 plugin.jar 로 빌드한다.
-# GitHub Actions 에서 돌린다. Valenced API 는 GitHub Packages 에 있어서 토큰이 필요하니,
-# 대신 Valenced 소스에서 API(core + android api)를 직접 빌드해 로컬 Maven 에 올린다.
-#   결과: plugins/<이름>/build/plugin.jar
+# Builds plugins with a native (Kotlin) part (plugins/<name>/src/main) into plugin.jar.
+# Runs on GitHub Actions. The Valenced API lives in GitHub Packages and needs a token,
+# so instead the API (core + android api) is built from Valenced source and published to local Maven.
+#   Output: plugins/<name>/build/plugin.jar
 set -euo pipefail
 
 VALENCED_REF=706dae437058922a10246a1df0a614328db79a5c   # Valenced/valenced 1.2.1 (api 1.0.0)
@@ -15,14 +15,14 @@ for d in plugins/*/; do
     [ -d "$d/src/main" ] && NATIVES+=("$(basename "$d")")
 done
 if [ ${#NATIVES[@]} -eq 0 ]; then
-    echo "네이티브 플러그인 없음"
+    echo "No native plugins"
     exit 0
 fi
-echo "네이티브 플러그인: ${NATIVES[*]}"
+echo "Native plugins: ${NATIVES[*]}"
 
-# 0. Rust 부분(plugins/<이름>/rust/Cargo.toml)을 안드로이드용 .so 로 빌드해서
-#    src/main/resources/native/<ABI>/ 에 넣는다 (plugin.jar 에 같이 들어간다).
-#    arm64 는 꼭 있어야 하고, armv7 은 실패해도 넘어간다 (그 기기는 Kotlin 방식으로 동작)
+# 0. Build the Rust part (plugins/<name>/rust/Cargo.toml) into Android .so files and
+#    put them in src/main/resources/native/<ABI>/ (they go into plugin.jar too).
+#    arm64 is required; armv7 may fail and is skipped (those devices use the Kotlin path)
 build_rust() { # <plugin>
     local n=$1 crate="plugins/$1/rust"
     local ndk=${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}
@@ -66,8 +66,8 @@ fetch() { # <repo> <ref> <dir>
     git -C "$3" checkout -q FETCH_HEAD
 }
 
-# Gradle 배포판 내려받기가 가끔 실패한다 (github.com 504, services.gradle.org 시간 초과).
-# 한쪽이 안 되면 다른 쪽 주소로 바꿔 받는다. 받은 배포판은 ~/.gradle 에 남아 다음 번에 다시 쓴다
+# Downloading the Gradle distribution sometimes fails (github.com 504, services.gradle.org timeout).
+# If one fails, switch to the other URL. The downloaded distribution stays in ~/.gradle for reuse next time
 warm_gradle() { # <dir>
     local props="$1/gradle/wrapper/gradle-wrapper.properties"
     [ -f "$props" ] || return 0
@@ -85,12 +85,12 @@ warm_gradle() { # <dir>
     return 1
 }
 
-# 1. Valenced API → ~/.m2 (core 와 android api 는 같은 버전으로 같이 올려야 한다)
+# 1. Valenced API → ~/.m2 (core and android api must be published together at the same version)
 fetch Valenced/valenced "$VALENCED_REF" "$WORK/valenced"
 warm_gradle "$WORK/valenced"
 (cd "$WORK/valenced" && ./gradlew --no-daemon -q :core:publishToMavenLocal :android:api:publishToMavenLocal)
 
-# 2. 템플릿에 플러그인 넣기 (예제는 빼고, GitHub Packages 대신 로컬 Maven 사용)
+# 2. Put the plugins into the template (examples removed, local Maven instead of GitHub Packages)
 fetch "$TEMPLATE_REPO" "$TEMPLATE_REF" "$WORK/tpl"
 rm -rf "$WORK/tpl/plugins"/* "$WORK/tpl/themes"/*
 warm_gradle "$WORK/tpl"
@@ -109,7 +109,7 @@ for n in "${NATIVES[@]}"; do
     cp -r "plugins/$n/src" "$WORK/tpl/plugins/$n/"
 done
 
-# 3. DEX 로 컴파일
+# 3. Compile to DEX
 FAILED=0
 cd "$WORK/tpl"
 for n in "${NATIVES[@]}"; do
@@ -120,8 +120,8 @@ for n in "${NATIVES[@]}"; do
         echo "✓ $n: plugin.jar"
     else
         FAILED=1
-        echo "✗ $n: 빌드 실패"
-        # 컴파일 오류를 Actions 주석으로 (실행 요약에서 보인다)
+        echo "✗ $n: build failed"
+        # Compile errors as Actions annotations (visible in the run summary)
         grep -E '^e: ' "$LOG" | head -20 | while IFS= read -r line; do
             echo "::error title=$n::${line#e: }"
         done

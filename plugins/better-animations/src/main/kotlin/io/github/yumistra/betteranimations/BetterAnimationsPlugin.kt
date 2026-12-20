@@ -46,26 +46,26 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * Better Animations 의 네이티브 부분: 채팅 메시지 애니메이션.
+ * Native part of Better Animations: chat message animations.
  *
- * 안드로이드 디스코드의 채팅 목록(ChatListView)은 RecyclerView 라 JS 로는 손댈 수 없다.
- *  - 나타날 때: RecyclerView 가 줄을 붙일 때 부르는 dispatchChildAttached 를 후킹해서 그 줄을 움직인다.
- *  - 지워질 때: 레이아웃 중에 "삭제됨" 표시가 붙은 줄이 떨어지면, 떨어지기 전 모습을 RenderNode 로 떠서
- *    목록 위(overlay)에 띄운 채 사라지는 애니메이션을 재생한다.
- *  - 밀리기: 줄이 추가·삭제된 레이아웃 전후의 위치 차이만큼 남은 줄들을 부드럽게 옮긴다.
+ * Discord Android's chat list (ChatListView) is a RecyclerView and can't be touched from JS.
+ *  - Appearing: hook dispatchChildAttached, which RecyclerView calls when attaching a row, and animate that row.
+ *  - Removal: when a row marked "removed" detaches during layout, capture its look before detaching into a RenderNode,
+ *    float it on the list overlay and play the disappear animation.
+ *  - Shifting: smoothly move the remaining rows by the position difference before and after a layout that added/removed rows.
  *
- * 설정은 JS 쪽이 jsonStorage 로 저장하는 storage.json 의 modules.messages 를 읽는다.
- * 설정을 바꾸면 JS 가 `<id>.reload` 를 부른다.
+ * Settings come from modules.messages in storage.json, which the JS side saves through jsonStorage.
+ * When settings change, JS calls `<id>.reload`.
  */
 
 
-/** 지워진 줄 자리에 이 시간 안에 새 줄이 붙으면 같은 메시지가 바뀐 것으로 본다 (ms) */
+/** If a new row attaches in a removed row's place within this time, it's treated as the same message changing (ms) */
 private const val REPLACE_WINDOW = 400L
 
-/** 한 번에 이보다 많이 붙으면 채널을 연(또는 크게 새로 그린) 것으로 본다 */
+/** More than this attached at once counts as opening a channel (or a large redraw) */
 private const val OPEN_BATCH = 6
 
-// ── 설정 ────────────────────────────────────────────────────────
+// ── Settings ────────────────────────────────────────────────────────
 
 private data class Config(
     val enabled: Boolean = true,
@@ -79,9 +79,9 @@ private data class Config(
     val onOpen: Boolean = true,
     val shift: Boolean = true,
     val shiftDuration: Long = 200L,
-    /** 목록 끝에서 iOS 처럼 튕기기 */
+    /** iOS-style bounce at list ends */
     val bounce: Boolean = true,
-    /** 채팅뿐 아니라 모든 목록에서 */
+    /** In every list, not just chat */
     val bounceAll: Boolean = true,
 ) {
     val enterOn get() = enabled && (Cask.styleOf(effect) != null || hiddenFor(effect) != null)
@@ -97,7 +97,7 @@ private fun loadConfig(dir: File): Config {
         if (!file.isFile) return d
         val root = JSONObject(file.readText())
         val m = root.optJSONObject("modules")?.optJSONObject("messages") ?: JSONObject()
-        // "No animations" 면 메시지 효과, 밀림, 튕기기도 모두 끈다
+        // "No animations" also turns off message effects, shifting and bounce
         val off = root.optBoolean("noAnimations", false)
         return Config(
             enabled = root.optBoolean("enabled", d.enabled) && !off,
@@ -119,27 +119,27 @@ private fun loadConfig(dir: File): Config {
     }
 }
 
-// ── 효과 ────────────────────────────────────────────────────────
+// ── Effects ────────────────────────────────────────────────────────
 
-/** 숨은 상태. 보이는 상태는 항상 원래 모습. JS 쪽 MESSAGE_EFFECTS 와 같은 값 */
+/** Hidden state. The visible state is always the original look. Same values as MESSAGE_EFFECTS on the JS side */
 private class Hidden(
     val alpha: Float = 0f,
-    /** dp. 자동 방향이면 화면 아래쪽 줄은 아래에서, 위쪽 줄은 위에서 */
+    /** dp. With auto direction, rows in the lower part of the screen come from below, upper ones from above */
     val dy: Float = 0f,
-    /** dp. 양수면 오른쪽에서 */
+    /** dp. Positive means from the right */
     val dx: Float = 0f,
-    /** 줄 너비 비율 */
+    /** Fraction of row width */
     val dxW: Float = 0f,
     val scale: Float = 1f,
-    /** 도 */
+    /** Degrees */
     val rotation: Float = 0f,
     val rotationX: Float = 0f,
     val rotationY: Float = 0f,
-    /** dp, 안드로이드 12 이상 */
+    /** dp, Android 12+ */
     val blur: Float = 0f,
-    /** 원형으로 드러나기 */
+    /** Circular reveal */
     val reveal: Boolean = false,
-    /** 차례로 나타나는 간격의 최소값 */
+    /** Minimum stagger interval */
     val minStagger: Long = 0L,
 )
 
@@ -158,11 +158,11 @@ private fun hiddenFor(effect: String): Hidden? = when (effect) {
     "circle" -> Hidden(reveal = true)
     "outOfBounds" -> Hidden(alpha = 1f, dxW = 0.9f, scale = 1.25f, rotation = 4f)
     "wave" -> Hidden(dy = 22f, rotation = -5f, minStagger = 45L)
-    // Cask 효과는 따로 돌린다. 지워질 땐 페이드로
+    // Cask effects run separately. Removal uses a fade
     else -> if (effect.startsWith("cask.")) Hidden() else null // default, none
 }
 
-/** 방향까지 풀어서 px 로 바꾼 값 */
+/** Values resolved to px including direction */
 private class Moves(
     val alpha: Float,
     val dx: Float,
@@ -191,7 +191,7 @@ private fun resolve(h: Hidden, direction: String, fromBelow: Boolean, density: F
                 ry = when (direction) { "left" -> -m; "right" -> m; else -> 0f }
             } else {
                 val m = max(abs(dx), abs(dy)).takeIf { it > 0f } ?: (30f * density)
-                // "위로" 나타나려면 아래(+)에서 출발
+                // To appear "upward", start from below (+)
                 val sign = if (direction == "up" || direction == "left") 1f else -1f
                 if (direction == "up" || direction == "down") {
                     dy = sign * m
@@ -214,7 +214,7 @@ private fun resolve(h: Hidden, direction: String, fromBelow: Boolean, density: F
     return Moves(h.alpha, dx, dy, s, h.rotation, rx, ry, h.blur * density, h.reveal)
 }
 
-/** 위치 설정 → 기준점 (줄 크기 비율). null 이면 가운데 그대로 */
+/** Position setting → pivot (fraction of row size). null keeps the center */
 internal fun pivotOf(position: String): Pair<Float, Float>? = when (position) {
     "tl" -> 0f to 0f
     "t" -> 0.5f to 0f
@@ -228,7 +228,7 @@ internal fun pivotOf(position: String): Pair<Float, Float>? = when (position) {
     else -> null
 }
 
-// ── 움직임(가속 곡선). JS 의 easingFrom 과 같은 모양 ──────────────────────
+// ── Easing curves. Same shapes as easingFrom in JS ──────────────────────
 
 private fun bounceOut(t: Float): Float {
     val n = 7.5625f
@@ -240,7 +240,7 @@ private fun bounceOut(t: Float): Float {
     }
 }
 
-/** react-native Easing.elastic (끝에서 출렁이는 모양) */
+/** react-native Easing.elastic (wobbles at the end) */
 private fun elasticOut(b: Float) = { t: Float -> (1.0 - cos(t * PI / 2).pow(3) * cos(t * b * PI)).toFloat() }
 
 private fun styleIn(style: String): (Float) -> Float = when (style) {
@@ -304,9 +304,9 @@ internal fun interpolatorFor(easing: String): TimeInterpolator {
 
 private val SMOOTH = interpolatorFor("c:ease:inOut:quad:1")
 
-// ── 안드로이드 버전별 도우미 ─────────────────────────────────────────
+// ── Helpers per Android version ─────────────────────────────────────────
 
-/** 블러 (안드로이드 12 이상) */
+/** Blur (Android 12+) */
 private object Blur {
     val supported = Build.VERSION.SDK_INT >= 31
     private val applied = WeakHashMap<View, Boolean>()
@@ -334,7 +334,7 @@ private object Blur {
     }
 }
 
-/** 지워진 줄의 떨어지기 전 모습 (안드로이드 10 이상) */
+/** Look of a removed row before detaching (Android 10+) */
 private class Snapshot(
     val node: RenderNode,
     val left: Int,
@@ -383,7 +383,7 @@ private class GhostDrawable(private val node: RenderNode) : Drawable() {
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-// ── 줄 애니메이션 ─────────────────────────────────────────────────
+// ── Row animation ─────────────────────────────────────────────────
 
 private class Rows(private val config: () -> Config, private val holderOf: (ViewGroup, View) -> Boolean) {
     private val running = WeakHashMap<View, Animator>()
@@ -391,24 +391,24 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
     private val pending = WeakHashMap<View, Runnable>()
     private val shifting = WeakHashMap<View, ValueAnimator>()
 
-    // 같은 순간에 붙은 줄 묶음
+    // Batch of rows attached at the same moment
     private var batchStart = 0L
     private val batch = ArrayList<WeakReference<View>>()
     private var batchSkipped = false
 
-    // 레이아웃 한 번 동안의 기록
+    // Record for one layout pass
     private var layingOut: ViewGroup? = null
     private val tops = HashMap<View, Int>()
     private var attachedInPass = 0
     private var removedInPass = 0
     private val snapshots = ArrayList<Pair<Snapshot, Gone>>()
-    /** 이번 배치에서 붙은 줄 */
+    /** Rows attached in this batch */
     private val attachedNow = ArrayList<WeakReference<View>>()
 
     /**
-     * 최근에 지워진 줄의 자리. 같은 자리에 곧바로 새 줄이 붙으면 "같은 메시지가 바뀐 것"으로 본다
-     * (보내는 중 메시지 → 서버가 확인한 메시지는 번호가 달라서 목록이 지우고 새로 붙인다).
-     * 그때는 나타나고 사라지는 효과를 둘 다 건너뛴다
+     * Places of recently removed rows. A new row attaching right away in the same place is treated as "the same message changed"
+     * (a pending message → the server-confirmed message has a different id, so the list removes and re-attaches it).
+     * In that case both the appear and disappear effects are skipped
      */
     private class Gone(val top: Int, val bottom: Int, val at: Long) {
         var used = false
@@ -435,7 +435,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         if (batchSkipped) return
         batch.add(WeakReference(child))
         if (!c.onOpen && batch.size > OPEN_BATCH) {
-            // 채널을 연 것: 아직 그려지기 전이니 숨긴 줄들을 바로 되돌린다
+            // Opening a channel: nothing is drawn yet, so restore the hidden rows immediately
             batchSkipped = true
             for (ref in batch) ref.get()?.let(::reset)
             batch.clear()
@@ -444,7 +444,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         val stagger = max(c.stagger, hidden.minStagger)
         val delay = ((batch.size - 1) * stagger).coerceAtMost(stagger * 12L)
 
-        // Cask 효과: 처음 모습을 바로 적용하고 시작한다
+        // Cask effect: apply the initial look immediately and start
         Cask.styleOf(c.effect)?.let { style ->
             running[child] = Cask.start(child, style, c.duration, delay) {
                 val a = running[child]
@@ -456,7 +456,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
             return
         }
 
-        // 레이아웃 전이라 위치를 모른다. 먼저 숨겨 두고, 다음 프레임에 방향을 정해 시작한다
+        // Before layout, so the position is unknown. Hide first, then pick the direction next frame and start
         child.alpha = hidden.alpha
         child.scaleX = hidden.scale
         child.scaleY = hidden.scale
@@ -516,13 +516,13 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         }
     }
 
-    /** p: 곡선을 거친 진행도(튕길 수 있음), f: 시간 비율 */
+    /** p: progress through the curve (may overshoot), f: time fraction */
     private fun frame(child: View, m: Moves, p: Float, f: Float, started: Boolean) {
         RowFx.redraw(child)
         val q = 1f - p
         child.alpha = when {
             m.reveal -> if (started) 1f else 0f
-            // 투명도는 튕기지 않게 시간 비율로 0~1 사이에서
+            // Opacity uses the time fraction, clamped to 0–1, so it doesn't overshoot
             else -> (m.alpha + (1f - m.alpha) * min(1f, f * 1.4f)).coerceIn(0f, 1f)
         }
         child.translationX = m.dx * q
@@ -536,7 +536,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         if (m.blur > 0f) Blur.set(child, m.blur * (1f - f))
     }
 
-    // ── 레이아웃 전후 (삭제된 줄, 밀리는 줄) ─────────────────────────────
+    // ── Before/after layout (removed rows, shifting rows) ─────────────────────────────
 
     private var atBottomBefore = false
 
@@ -558,15 +558,15 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         if (layingOut !== parent) return
         layingOut = null
         val c = config()
-        // 맨 아래(가장 최근)에 줄이 새로 붙었고 목록이 끝까지 내려가 있으면 = 새 메시지가 들어온 것.
-        // 이때는 디스코드가 스스로 목록을 맨 아래로 맞추므로 위 줄들을 따로 밀어 올리면 두 번 움직여 "튀어" 보인다
+        // A new row attached at the bottom (most recent) and the list is scrolled to the end = a new message arrived.
+        // Discord then keeps the list at the bottom itself, so pushing the rows above separately moves them twice and looks "jumpy"
         val appended = appendedAtBottom(parent)
         val replaced = matchReplaced(parent)
         val changes = attachedInPass + removedInPass - replaced * 2
-        // 메시지 몇 개가 추가·삭제됐을 때만 (채널을 열거나 크게 새로 그릴 땐 그대로)
+        // Only when a few messages were added/removed (not when opening a channel or doing a large redraw)
         val small = changes in 1..4
-        // 원래 있던 줄들이 전부 같은 만큼 움직였다 = 목록 전체가 굴러간 것(아래에 새 메시지가 붙어 디스코드가 끝으로 맞춤 등).
-        // 사이에 끼거나 빠진 줄 때문에 일부만 움직인 게 아니므로 밀기 효과를 하지 않는다 (하면 두 번 움직여 튄다)
+        // All existing rows moved by the same amount = the whole list scrolled (e.g. a new message at the bottom and Discord scrolled to the end).
+        // It isn't a partial move caused by rows inserted or removed in between, so no shift effect (it would move twice and jump)
         var uniform = true
         var first: Int? = null
         for (i in 0 until parent.childCount) {
@@ -606,7 +606,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         }
     }
 
-    /** 이번 배치에서 붙은 줄이 목록 맨 아래 줄이고, 목록이 끝까지 내려가 있는지 */
+    /** Whether the row attached in this batch is the bottom row of the list and the list is scrolled to the end */
     private fun appendedAtBottom(parent: ViewGroup): Boolean {
         if (attachedNow.isEmpty()) return false
         if (parent.canScrollVertically(1)) return false
@@ -628,8 +628,8 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
     }
 
     /**
-     * 이번에 붙은 줄 중 방금 지워진 줄과 같은 자리(위나 아래 끝이 거의 같음)에 붙은 것은 바뀐 메시지로 보고
-     * 나타나는 효과를 바로 멈춘다 (그리기 전이라 숨겨진 모습이 보이지 않는다). 짝이 된 지워진 줄의 사라지는 효과도 멈춘다
+     * Rows attached this time in the same place as a just-removed row (top or bottom edge nearly equal) are treated as a changed message,
+     * and their appear effect is stopped immediately (before drawing, so the hidden look never shows). The paired removed row's disappear effect is stopped too
      */
     private fun matchReplaced(parent: ViewGroup): Int {
         val now = SystemClock.uptimeMillis()
@@ -676,7 +676,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         animator.start()
     }
 
-    /** 돌려주는 값: 효과를 바로 멈추고 치우는 함수 */
+    /** Return value: a function that immediately stops and clears the effect */
     private fun startExit(parent: ViewGroup, snap: Snapshot, c: Config): (() -> Unit)? {
         val hidden = hiddenFor(c.exitEffect)
         if (hidden == null) {
@@ -690,7 +690,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
         val (px, py) = pivotOf(c.position) ?: (0.5f to 0.5f)
         node.setPivotX(snap.width * px)
         node.setPivotY(snap.height * py)
-        // 원형은 사라질 때 작아지며 흐려지는 것으로
+        // Circular effects disappear by shrinking and fading
         val endScale = if (m.reveal) 0.6f else m.scale
         val endAlpha = if (m.reveal) 0f else m.alpha
 
@@ -738,14 +738,14 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
                 try {
                     Snapshot.of(child)?.let { snapshots.add(it to g) }
                 } catch (e: Throwable) {
-                    // 그리기에 실패하면 이 줄은 효과 없이
+                    // If drawing fails, this row gets no effect
                 }
             }
         }
         reset(child)
     }
 
-    /** 다시 쓰이는 줄이 숨은 채로 남지 않게 원래 모습으로 */
+    /** Restore the original look so recycled rows aren't left hidden */
     fun reset(child: View) {
         pending.remove(child)?.let { child.removeCallbacks(it) }
         running.remove(child)?.cancel()
@@ -770,7 +770,7 @@ private class Rows(private val config: () -> Config, private val holderOf: (View
     }
 }
 
-// ── 플러그인 ──────────────────────────────────────────────────────
+// ── Plugin ──────────────────────────────────────────────────────
 
 @Suppress("UNUSED")
 val betterAnimationsPlugin = plugin {
@@ -779,7 +779,7 @@ val betterAnimationsPlugin = plugin {
     var highlightsRef: Highlights? = null
 
     start {
-        // 무엇이 되고 안 되는지 JS 의 Status 에 보여 주려고 가장 먼저 단다 (아래가 실패해도 ping 은 된다)
+        // Registered first so the JS Status can show what works (ping works even if the rest fails)
         val problems = java.util.Collections.synchronizedList(ArrayList<String>())
         var chatReady = false
         var screens: ScreenTransitions? = null
@@ -796,10 +796,10 @@ val betterAnimationsPlugin = plugin {
             )
         }
 
-        // 설정은 JS 쪽 스레드에서 다시 읽고, 메인 스레드에서 쓴다
+        // Settings are re-read on the JS thread and used on the main thread
         val config = AtomicReference(loadConfig(storageDir))
 
-        // 하나를 못 찾아도 나머지는 돈다 (디스코드 버전마다 안쪽 이름이 바뀔 수 있다)
+        // If one can't be found the rest still run (internal names may change between Discord versions)
         val recycler = try {
             Recycler(classLoader)
         } catch (e: Throwable) {
@@ -824,7 +824,7 @@ val betterAnimationsPlugin = plugin {
         fun chat(list: Any?): ViewGroup? =
             if (chatListView != null && chatListView.isInstance(list)) list as? ViewGroup else null
 
-        // 채팅 말고 다른 네이티브 목록 (Cask 효과)
+        // Native lists other than chat (Cask effects)
         val listsConfig = AtomicReference(loadListsConfig(storageDir))
         val lists = ListRows { listsConfig.get() }
         fun otherList(list: Any?): ViewGroup? {
@@ -848,9 +848,9 @@ val betterAnimationsPlugin = plugin {
         val highlightScans = WeakHashMap<ViewGroup, Int>()
         if (recycler != null) {
             val rvClass = recycler.rv
-            // 줄이 붙고 떨어지는 건 ViewGroup 의 OnHierarchyChangeListener 로 듣는다.
-            // (RecyclerView 의 dispatchChildAttached/Detached 는 버전마다 이름이 줄여지거나 다른 곳에 녹아 들어가지만,
-            //  줄을 붙이고 떼는 건 늘 ViewGroup.addView/removeViewAt 라 이 리스너는 그대로 불린다)
+            // Row attach/detach is observed via ViewGroup's OnHierarchyChangeListener.
+            // (RecyclerView's dispatchChildAttached/Detached may be renamed or inlined elsewhere depending on the version,
+            //  but attaching and detaching rows always goes through ViewGroup.addView/removeViewAt, so this listener is still called)
             val installed = Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
             fun install(list: ViewGroup) {
                 if (!installed.add(list)) return
@@ -895,7 +895,7 @@ val betterAnimationsPlugin = plugin {
                     }
                 })
             }
-            // 처음 재거나 배치할 때(줄을 붙이기 전) 리스너를 단다. 레이아웃 전후 기록도 여기서
+            // Attach the listener on the first measure or layout (before rows attach). Before/after layout records happen here too
             tryHook("onMeasure") {
                 XposedHelpers.findAndHookMethod(
                     rvClass,
@@ -933,7 +933,7 @@ val betterAnimationsPlugin = plugin {
                             }
                             val parent = chat(list) ?: return
                             bounceRef?.register(parent)
-                            // 멘션 배경 같은 목록 장식이 메시지 효과를 따라가게 (장식은 처음 몇 번의 배치 안에 붙는다)
+                            // Make list decorations like mention backgrounds follow message effects (decorations attach within the first few layouts)
                             val n = highlightScans[parent] ?: 0
                             if (n < 3) {
                                 highlightScans[parent] = n + 1
@@ -962,7 +962,7 @@ val betterAnimationsPlugin = plugin {
                 )
             }
         }
-        // 목록 끝에서 iOS 처럼 튕기기 (채팅, 설정에 따라 모든 목록)
+        // iOS-style bounce at list ends (chat, or all lists depending on settings)
         val bounceOn = { list: View -> config.get().let { it.enabled && it.bounce && (it.bounceAll || chat(list) != null) } }
         val bounce = Bounce(recycler, bounceOn)
         bounceRef = bounce
@@ -992,7 +992,7 @@ val betterAnimationsPlugin = plugin {
                     bounce.restore(ev, shift, param.getObjectExtra("baHorizontal") == true)
                 }
             }
-            /** ScrollView 가 EdgeEffect 를 쓰는 동안만 "지금 이 목록" 표시 */
+            /** Marks "this list" only while a ScrollView uses its EdgeEffect */
             val frameHook = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     (param.thisObject as? View)?.let { bounce.enter(it) }
@@ -1009,7 +1009,7 @@ val betterAnimationsPlugin = plugin {
                 tryHook("onInterceptTouchEvent") { XposedHelpers.findAndHookMethod(rvClass, "onInterceptTouchEvent", motion, touch) }
                 tryHook("onTouchEvent") { XposedHelpers.findAndHookMethod(rvClass, "onTouchEvent", motion, touch) }
             }
-            // React Native 의 스크롤 목록 (ReactScrollView·ReactHorizontalScrollView 가 이걸 물려받는다)
+            // React Native scroll lists (ReactScrollView and ReactHorizontalScrollView inherit from this)
             for (cls in listOf(android.widget.ScrollView::class.java, android.widget.HorizontalScrollView::class.java)) {
                 val n = cls.simpleName
                 val touch = touchHook(true)
@@ -1018,7 +1018,7 @@ val betterAnimationsPlugin = plugin {
                 tryHook("$n.computeScroll") { XposedHelpers.findAndHookMethod(cls, "computeScroll", frameHook) }
                 tryHook("$n.draw") { XposedHelpers.findAndHookMethod(cls, "draw", android.graphics.Canvas::class.java, frameHook) }
             }
-            // 튕기는 목록의 늘어나는·빛나는 효과는 끄고, 끝에 부딪힌 속도로 튕긴다
+            // Disable the stretch/glow effect on bouncing lists and bounce with the speed at which the edge was hit
             val edge = android.widget.EdgeEffect::class.java
             fun owner(param: XC_MethodHook.MethodHookParam): View? {
                 if (!config.get().let { it.enabled && it.bounce }) return null
@@ -1059,11 +1059,11 @@ val betterAnimationsPlugin = plugin {
         unhooks = hooks.toList()
         chatReady = chatListView != null && hooks.size >= 2
 
-        // 디스코드 전체 애니메이션 끄기
+        // Turn off all Discord animations
         unhooks = unhooks + NoAnim.hook()
         NoAnim.set(NoAnim.read(storageDir))
 
-        // 큰 화면 전환
+        // Full-screen transitions
         val stack = AtomicReference(loadStackConfig(storageDir))
         val transitions = ScreenTransitions { stack.get() }
         screens = transitions
@@ -1076,7 +1076,7 @@ val betterAnimationsPlugin = plugin {
         }
         screenHook?.let { unhooks = unhooks + it } ?: log.w("Screen transitions stay in JS")
 
-        // JS 설정 화면이 저장한 뒤 부른다
+        // Called by the JS settings screen after saving
         registerNativeMethod("${manifest.id}.reload") {
             config.set(loadConfig(storageDir))
             stack.set(loadStackConfig(storageDir))
@@ -1084,7 +1084,7 @@ val betterAnimationsPlugin = plugin {
             NoAnim.set(NoAnim.read(storageDir))
             true
         }
-        // 서버 바꾸기: 옛 목록을 찍어 덮고 나가는 효과로 치운다 (덮은 뒤에 돌아감)
+        // Server switch: snapshot the old list as a cover and clear it with the exit effect (runs after covering)
         registerNativeAsyncMethod("${manifest.id}.guildOut") { args ->
             val opts = try {
                 JSONObject(args.getOrNull(0) as? String ?: "{}")
@@ -1103,7 +1103,7 @@ val betterAnimationsPlugin = plugin {
                 }
             }
         }
-        // 사진·동영상: 같은 메시지의 다른 사진 썸네일 자리
+        // Photos/videos: thumbnail positions of the other photos in the same message
         registerNativeAsyncMethod("${manifest.id}.mediaSiblings") { args ->
             val o = try {
                 JSONObject(args.getOrNull(0) as? String ?: "{}")
@@ -1122,7 +1122,7 @@ val betterAnimationsPlugin = plugin {
                 }
             }
         }
-        // 사진·동영상 닫기: 다른 플러그인이 건 회전·확대를 같이 되돌린다
+        // Closing photos/videos: also undo rotation/zoom applied by other plugins
         registerNativeAsyncMethod("${manifest.id}.mediaUnwind") { args ->
             val opts = try {
                 JSONObject(args.getOrNull(0) as? String ?: "{}")
@@ -1141,7 +1141,7 @@ val betterAnimationsPlugin = plugin {
                 }
             }
         }
-        // JS 쪽에서 네이티브 부분이 실렸는지, 화면 전환을 맡을 수 있는지 확인할 때
+        // For the JS side to check whether the native part loaded and whether it can handle screen transitions
 
         log.i("Ready (chat=${chatListView != null}, hooks=${unhooks.size}, effect=${config.get().effect})")
     }

@@ -11,9 +11,9 @@ import java.nio.ByteOrder
 import java.util.ArrayList
 
 /**
- * MP4 "fast start": moov(목차)를 파일 앞으로 옮긴다 (qt-faststart 와 같은 방식).
- * MediaMuxer 는 moov 를 맨 뒤에 쓰는데, 디스코드가 직접 만든 영상은 항상 앞에 있다(createMP4FastStartUri).
- * 업로드·미리보기 쪽이 앞에 있다고 기대할 수 있어서 똑같이 맞춘다.
+ * MP4 "fast start": moves moov (the index) to the front of the file (same approach as qt-faststart).
+ * MediaMuxer writes moov at the end, but videos Discord makes itself always have it in front (createMP4FastStartUri).
+ * Upload and preview code may expect it in front, so we match that.
  */
 internal object FastStart {
     private class Atom(val type: String, val offset: Long, val size: Long)
@@ -22,7 +22,7 @@ internal object FastStart {
 
     private val Charsets_US_ASCII = java.nio.charset.Charset.forName("US-ASCII")
 
-    /** 고친 새 파일 경로 (이미 앞에 있거나 못 읽으면 원래 경로). Rust 가 있으면 Rust 로 */
+    /** Path of the new fixed file (the original path if it's already in front or unreadable). Uses Rust if available */
     fun apply(path: String): String {
         if (Native.load()) {
             try {
@@ -74,7 +74,7 @@ internal object FastStart {
             val data = ByteArray(moov.size.toInt())
             raf.seek(moov.offset)
             raf.readFully(data)
-            // moov 가 mdat 앞으로 가면 그 크기만큼 mdat 이 뒤로 밀린다 → 샘플 위치표(stco/co64)를 그만큼 고친다
+            // When moov moves in front of mdat, mdat shifts back by its size → fix the sample offset tables (stco/co64) by that much
             patch(ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN), 8, data.size, moov.size)
 
             val out = File(src.parentFile, "fs-" + src.name)
@@ -143,7 +143,7 @@ internal object FastStart {
         }
     }
 
-    /** file:// 주소면 고쳐서 같은 주소로 */
+    /** If it's a file:// URL, fix it and return the same URL */
     fun applyUri(uri: String): String {
         val u = android.net.Uri.parse(uri)
         if (u.scheme != null && u.scheme != "file") return uri

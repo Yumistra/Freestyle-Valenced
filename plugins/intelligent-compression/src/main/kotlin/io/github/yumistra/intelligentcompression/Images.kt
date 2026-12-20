@@ -53,7 +53,7 @@ internal object Files {
             }
         } catch (_: Throwable) {
         }
-        // 마지막 수단: 끝까지 읽어서 센다
+        // Last resort: read to the end and count
         return try {
             val input = open(uri) ?: return -1
             val buf = ByteArray(1 shl 16)
@@ -119,10 +119,10 @@ internal object Files {
 }
 
 /**
- * 사진을 목표 크기 이하에서 가장 좋은 화질로 (투명하면 WebP, 아니면 JPEG).
- * 1. 원래 크기 그대로 화질(quality)을 이분 탐색해 목표 이하 중 가장 큰 것
- * 2. 가장 낮은 화질로도 안 되면 크기를 줄여서 다시 (목표에 맞게 비율 계산)
- * 3. 아주 작게(긴 변 160px)까지 줄여도 안 되면 실패
+ * Encodes an image at the best quality at or under the target size (WebP if transparent, otherwise JPEG).
+ * 1. Binary-search quality at the original size for the largest result under the target
+ * 2. If even the lowest quality doesn't fit, shrink and retry (scale computed to fit the target)
+ * 3. Fail if it still doesn't fit even when shrunk very small (160 px on the long side)
  */
 internal object Images {
     private val jobs = ConcurrentHashMap<String, String>()
@@ -184,7 +184,7 @@ internal object Images {
         val bmp = BitmapFactory.decodeStream(input, null, opts)
         input.close()
         if (bmp == null) throw IllegalStateException("cannot decode image")
-        // 사진 방향(EXIF) 반영 — JPEG 로 다시 쓰면 방향 정보가 없어지므로 픽셀을 돌려 둔다
+        // Apply photo orientation (EXIF) — re-encoding to JPEG drops orientation info, so rotate the pixels
         var degrees = 0
         var flip = false
         try {
@@ -224,7 +224,7 @@ internal object Images {
         return out
     }
 
-    /** 정말 투명한 픽셀이 있는지 (PNG 는 불투명해도 알파 채널이 있는 경우가 많아서 직접 본다) */
+    /** Whether there are truly transparent pixels (PNGs often have an alpha channel even when opaque, so check directly) */
     private fun transparent(bmp: Bitmap): Boolean {
         if (!bmp.hasAlpha()) return false
         val w = bmp.width
@@ -246,18 +246,18 @@ internal object Images {
     private val WEBP: Bitmap.CompressFormat =
         if (android.os.Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
 
-    /** 투명한 사진은 WebP(투명 유지), 아니면 JPEG */
+    /** WebP for transparent images (keeps transparency), otherwise JPEG */
     private fun encode(bmp: Bitmap, quality: Int, webp: Boolean): ByteArray {
         val bytes = ByteArrayOutputStream(1 shl 20)
         bmp.compress(if (webp) WEBP else Bitmap.CompressFormat.JPEG, quality, bytes)
         return bytes.toByteArray()
     }
 
-    /** 이 크기에서 target 이하 중 가장 높은 화질. 가장 낮은 화질로도 넘으면 null (그때 크기는 lowest 에) */
+    /** Highest quality at or under target at this size. null if even the lowest quality is too big (that size is then in lowest) */
     private fun best(bmp: Bitmap, target: Long, lowest: LongArray, webp: Boolean): ByteArray? {
         val top = encode(bmp, MAX_QUALITY - 3, webp)
         if (top.size <= target) {
-            // 거의 원본 화질로도 들어가면 100 까지 한 번 더 본다
+            // If it fits even at near-original quality, also check up to 100
             val full = encode(bmp, MAX_QUALITY, webp)
             return if (full.size <= target) full else top
         }
@@ -288,7 +288,7 @@ internal object Images {
         return kotlinCompress(uri, target)
     }
 
-    /** Rust(mozjpeg/WebP)로. 너무 크면 too-big, Rust 쪽 다른 문제면 null (그때는 Kotlin 방식으로) */
+    /** Via Rust (mozjpeg/WebP). too-big if too large, null for other Rust-side problems (then the Kotlin path is used) */
     private fun rust(uri: String, target: Long): android.util.Pair<String, Long>? {
         var bmp = decode(uri)
         try {
@@ -331,7 +331,7 @@ internal object Images {
                 bmp.recycle()
                 return android.util.Pair(write(uri, bytes, if (webp) ".webp" else ".jpg"), bytes.size.toLong())
             }
-            // 가장 낮은 화질로도 넘는다 → 넘친 만큼 크기를 줄인다 (파일 크기는 대략 픽셀 수에 비례)
+            // Too big even at the lowest quality → shrink by the overflow (file size is roughly proportional to pixel count)
             val ratio = Math.sqrt(target.toDouble() / lowest[0].toDouble()) * 0.97
             val w = Math.max(1, (bmp.width * ratio).toInt())
             val h = Math.max(1, (bmp.height * ratio).toInt())
@@ -349,7 +349,7 @@ internal object Images {
 
     private fun write(uri: String, bytes: ByteArray, ext: String): String {
         val cache = Ctx.context?.cacheDir ?: File(System.getProperty("java.io.tmpdir") ?: throw IllegalStateException("no context"))
-        // 파일 이름은 원래 이름 그대로 (.jpg/.webp), 겹치지 않게 폴더를 나눈다
+        // Keep the original file name (.jpg/.webp), using separate folders so names don't collide
         val dir = File(File(cache, "intelligent-compression"), "" + System.currentTimeMillis())
         dir.mkdirs()
         var base = Files.name(uri) ?: "image"

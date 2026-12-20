@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 다른 앱(디스코드)의 권한 목록을 읽는다 -->
+    <!-- Reads another app's (Discord's) permission list -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <application
@@ -14,8 +14,8 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:excludeFromRecents="true">
-            <!-- 홈 화면에는 없다. 플러그인 설정에서만 연다 -->
-            <!-- 플러그인이 freestyleperms://open 으로 연다 -->
+            <!-- Not on the home screen. Opened only from the plugin settings -->
+            <!-- The plugin opens it via freestyleperms://open -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

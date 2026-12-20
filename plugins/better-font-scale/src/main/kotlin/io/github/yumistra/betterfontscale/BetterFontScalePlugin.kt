@@ -24,33 +24,33 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Better Font Scale (Aliucord 의 RazerTexz/BetterFontScale 를 Valenced 로 옮김).
- * 디스코드 채팅 화면의 안드로이드 텍스트 칸(TextView)을 ID 이름으로 알아보고, 고른 글자 크기(sp)로 바꾼다.
- * 원본처럼 TextView.setRawTextSize 를 가로채고, 붙을 때와 설정이 바뀔 때도 다시 맞춘다 (재시작 없이).
+ * Better Font Scale (Aliucord's RazerTexz/BetterFontScale, ported to Valenced).
+ * Recognizes Android text views (TextView) in Discord's chat screen by ID name and changes them to the chosen text size (sp).
+ * Like the original it intercepts TextView.setRawTextSize, and also re-applies on attach and on settings change (no restart).
  */
 
 private val main = Handler(Looper.getMainLooper())
 
-/** 종류 → 글자 크기(sp). 0 이면 디스코드 기본 */
+/** Kind → text size (sp). 0 means Discord's default */
 private val sizes = ConcurrentHashMap<String, Float>()
 
-/** 리소스 ID → 이름 (매번 찾지 않게) */
+/** Resource ID → name (so it isn't looked up every time) */
 private val names = ConcurrentHashMap<Int, String>()
 
-/** 디스코드가 원래 정한 크기(px). 0 으로 되돌릴 때 쓴다 */
+/** Size Discord originally set (px). Used when resetting to 0 */
 private val original = WeakHashMap<TextView, Float>()
 
-/** 우리가 바꾸는 중 (원래 크기로 기록하지 않게) */
+/** We're changing it (so it isn't recorded as the original size) */
 private var applying = false
 
-/** 디스코드 전체 글자 배율 (폰 글자 크기에 곱한다). 1 이면 그대로 */
+/** Global Discord text scale (multiplied with the phone's text size). 1 leaves it unchanged */
 @Volatile private var allScale = 1f
 private const val PREFS = "yumistra.better-font-scale"
 
-/** 폰 설정의 글자 배율 */
+/** Text scale from phone settings */
 private fun systemFontScale() = Resources.getSystem().configuration.fontScale
 
-/** 이 화면(Activity)이 쓸 컨텍스트를 글자 배율만 바꿔서 */
+/** The context this screen (Activity) will use, with only the font scale changed */
 private fun scaled(base: Context): Context {
     if (allScale == 1f) return base
     val cfg = Configuration(base.resources.configuration)
@@ -58,7 +58,7 @@ private fun scaled(base: Context): Context {
     return base.createConfigurationContext(cfg)
 }
 
-/** 앱 전체 리소스의 글자 배율 (React Native 가 여기서 글자 배율을 읽는다) */
+/** Font scale of the app-wide resources (React Native reads the font scale from here) */
 @Suppress("DEPRECATION")
 private fun scaleResources(res: Resources?) {
     if (res == null) return
@@ -84,7 +84,7 @@ private fun nameOf(v: View): String {
     }
 }
 
-/** 메시지 안에 있는 칸인지 (위로 올라가며 메시지 뷰를 찾는다) */
+/** Whether the view is inside a message (walks up looking for the message view) */
 private fun inMessage(v: View): Boolean {
     var p = v.parent
     var i = 0
@@ -98,7 +98,7 @@ private fun inMessage(v: View): Boolean {
     return false
 }
 
-/** 위 칸들 중 이름이나 종류에 낱말이 든 것이 있는지 */
+/** Whether any ancestor's name or type contains the word */
 private fun underAny(v: View, vararg words: String): Boolean {
     var p = v.parent
     var i = 0
@@ -112,7 +112,7 @@ private fun underAny(v: View, vararg words: String): Boolean {
     return false
 }
 
-/** 이 텍스트 칸이 어느 종류인지. 모르면 null */
+/** Which kind this text view is. null if unknown */
 private fun categoryOf(tv: TextView): String? {
     when (nameOf(tv)) {
         "author_name", "username_text", "userName", "chat_list_adapter_item_text_name" -> return "username"
@@ -122,7 +122,7 @@ private fun categoryOf(tv: TextView): String? {
         "message_tag_view", "reply_message_tag_view" -> return "tags"
         "chat_list_adapter_item_text", "message_content" -> return "messages"
     }
-    // 나머지는 어디 안에 있는지로 (붙기 전에는 모른다)
+    // The rest are determined by what they're inside (unknown before attaching)
     if (tv.parent == null || !inMessage(tv)) return null
     if (underAny(tv, "embed")) return "embeds"
     if (underAny(tv, "reaction")) return "reactions"
@@ -133,12 +133,12 @@ private fun categoryOf(tv: TextView): String? {
 private fun spToPx(tv: TextView, sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, tv.resources.displayMetrics)
 
 /**
- * 전체 배율(All text)을 따로 곱해야 하는 종류.
- * 메시지 본문은 디스코드가 크기를 직접 계산해 넣어서 안드로이드 글자 배율을 따르지 않는다.
+ * Kinds that need the global scale (All text) multiplied in separately.
+ * Discord computes message body sizes itself, so they don't follow Android's font scale.
  */
 private val FOLLOW_ALL = setOf("messages", "embeds")
 
-/** 지금 설정대로 맞춘다 (붙을 때, 설정이 바뀔 때) */
+/** Applies the current settings (on attach and on settings change) */
 private fun fit(tv: TextView) {
     val cat = categoryOf(tv) ?: return
     val sp = sizes[cat] ?: 0f
@@ -157,7 +157,7 @@ private fun fit(tv: TextView) {
     }
 }
 
-/** 화면에 있는 모든 창의 뿌리 뷰 */
+/** Root views of every window on screen */
 private fun rootViews(): List<View> =
     try {
         val wmg = Class.forName("android.view.WindowManagerGlobal")
@@ -179,7 +179,7 @@ private fun fitAll() {
     for (r in rootViews()) walk(r) { if (it is TextView) fit(it) }
 }
 
-/** 화면에 보이는 텍스트 칸 목록 (새 종류를 찾을 때 쓴다) */
+/** Text views visible on screen (used to discover new kinds) */
 private fun scan(): String {
     val out = StringBuilder()
     var n = 0
@@ -202,7 +202,7 @@ val betterFontScalePlugin = plugin {
 
     start {
         val hooks = mutableListOf<XC_MethodHook.Unhook>()
-        // 디스코드 전체 글자 배율: 저장해 둔 값으로 앱 리소스와 새로 만드는 화면에 적용 (바꾸면 다시 시작해야 전부 맞는다)
+        // Global Discord font scale: apply the saved value to app resources and newly created screens (a restart is needed for everything to match after changing)
         try {
             val app = AndroidAppHelper.currentApplication()
             allScale = app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getFloat("all", 1f) ?: 1f
@@ -229,7 +229,7 @@ val betterFontScalePlugin = plugin {
         } catch (e: Throwable) {
             lastError = "attachBaseContext: $e"
         }
-        // 원본과 같은 곳: 글자 크기를 정할 때 우리 크기로 바꿔 넣는다
+        // Same place as the original: swap in our size when the text size is set
         try {
             hooks += XposedHelpers.findAndHookMethod(
                 TextView::class.java,
@@ -255,7 +255,7 @@ val betterFontScalePlugin = plugin {
         } catch (e: Throwable) {
             lastError = "setRawTextSize: $e"
         }
-        // 화면에 붙을 때 (이때야 메시지 안인지 알 수 있다)
+        // On attaching to the screen (only then can we tell whether it's inside a message)
         try {
             hooks += XposedHelpers.findAndHookMethod(
                 View::class.java,
@@ -279,7 +279,7 @@ val betterFontScalePlugin = plugin {
         registerNativeMethod("${manifest.id}.config") { args ->
             try {
                 val o = JSONObject(args.getOrNull(0) as? String ?: "{}")
-                // 전체 배율(%)은 따로: 저장해서 다음 시작 때 처음부터 쓴다
+                // The global scale (%) is separate: saved and used from the start on the next launch
                 val all = (o.optDouble("all", 100.0).toFloat() / 100f).let { if (it <= 0f) 1f else it.coerceIn(0.5f, 3f) }
                 o.remove("all")
                 if (all != allScale) {

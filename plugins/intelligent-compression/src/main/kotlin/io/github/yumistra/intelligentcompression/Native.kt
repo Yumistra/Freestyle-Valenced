@@ -5,9 +5,9 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
 /**
- * Rust 라이브러리(libiccore.so, plugins/intelligent-compression/rust).
- * plugin.jar 안 native/<ABI>/libiccore.so 를 앱 폴더로 꺼내 불러온다.
- * 못 불러오면(지원하지 않는 기기 등) ready=false 이고, 사진·영상 처리는 예전 Kotlin 방식으로 한다.
+ * Rust library (libiccore.so, plugins/intelligent-compression/rust).
+ * Extracts native/<ABI>/libiccore.so from plugin.jar into the app folder and loads it.
+ * If it can't be loaded (unsupported device etc.), ready=false and images/videos use the old Kotlin path.
  */
 internal object Native {
     @Volatile
@@ -22,10 +22,10 @@ internal object Native {
 
     @JvmStatic external fun version(): String
 
-    /** 픽셀(RGBA 직접 버퍼)을 target 이하로. 앞 1바이트 0=JPEG, 1=WebP, 그 뒤가 파일 내용. 너무 크면 null */
+    /** Pixels (RGBA direct buffer) under target. First byte 0=JPEG, 1=WebP, followed by the file contents. null if too large */
     @JvmStatic external fun compress(pixels: ByteBuffer, w: Int, h: Int, target: Long): ByteArray?
 
-    /** MP4 moov 를 앞으로. 고친 파일 경로 */
+    /** Moves the MP4 moov to the front. Path of the fixed file */
     @JvmStatic external fun fastStart(path: String): String?
 
     @Synchronized
@@ -45,7 +45,7 @@ internal object Native {
             val base = Ctx.context?.codeCacheDir ?: File(System.getProperty("java.io.tmpdir") ?: "/data/local/tmp")
             val dir = File(base, "intelligent-compression")
             dir.mkdirs()
-            // 같은 이름 파일을 덮어쓰면 이미 불러온 라이브러리와 섞일 수 있어서, 내용 크기로 이름을 나눈다
+            // Overwriting a file with the same name could mix with an already loaded library, so the name includes the content size
             val input = cl.getResourceAsStream("native/$abi/libiccore.so") ?: throw IllegalStateException("cannot read library")
             val tmp = File(dir, "libiccore.tmp")
             val out = FileOutputStream(tmp)

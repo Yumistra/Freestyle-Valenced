@@ -14,10 +14,10 @@ import app.valenced.xposed.api.registerNativeMethod
 import java.io.ByteArrayOutputStream
 
 /**
- * 움직이는(Lottie) 스티커의 한 장면을 디스코드 앱이 스티커를 그릴 때 쓰는 rlottie 로
- * 그려 PNG(base64)로 돌려준다. 디스코드가 채팅에서 그리는 것과 똑같이 보인다.
- * 디스코드 앱의 클래스를 직접 부르므로 이름은 리플렉션으로 찾는다.
- * (람다 대신 객체로 써서 kotlin.jvm.internal.Lambda 에 기대지 않는다)
+ * Renders one frame of an animated (Lottie) sticker with rlottie, which the Discord app uses to draw stickers,
+ * and returns it as PNG (base64). It looks exactly like what Discord draws in chat.
+ * Calls Discord app classes directly, so names are found via reflection.
+ * (Written as objects instead of lambdas so it doesn't depend on kotlin.jvm.internal.Lambda)
  */
 private object State {
     var loader: ClassLoader? = null
@@ -25,14 +25,14 @@ private object State {
     var unhooks: Set<XC_MethodHook.Unhook> = emptySet()
 }
 
-/** 스티커를 고른 직후 잠깐은 폰 글자 키보드(IME)가 아예 뜨지 않게 showSoftInput 을 막는다 */
+/** Right after a sticker is picked, block showSoftInput briefly so the phone's text keyboard (IME) doesn't appear at all */
 private object BlockShow : XC_MethodHook() {
     override fun beforeHookedMethod(param: MethodHookParam) {
         if (System.currentTimeMillis() < State.suppressUntil) param.result = false
     }
 }
 
-/** 안드로이드 11 부터는 RN 입력창이 WindowInsetsController.show(ime) 로 키보드를 띄운다. 그것도 막는다 */
+/** Since Android 11 the RN input shows the keyboard via WindowInsetsController.show(ime). Block that too */
 private object BlockInsetsShow : XC_MethodHook() {
     override fun beforeHookedMethod(param: MethodHookParam) {
         if (System.currentTimeMillis() >= State.suppressUntil) return
@@ -72,11 +72,11 @@ private fun method(cls: Class<*>, name: String, argc: Int): java.lang.reflect.Me
 }
 
 /**
- * 디스코드는 스티커를 com.discord.rlottie(텔레그램 rlottie) 로 그린다. 바깥 클래스 이름은 줄여져 있지만
- * 네이티브 함수들이 붙은 RLottieDrawable$Companion 은 이름이 그대로라 이것을 쓴다.
- *   createWithJson(json, name, params[3], colors) → 포인터, params[0] = 프레임 수
- *   getFrame(포인터, 프레임, bitmap, w, h, stride, clear)
- *   destroy(포인터)
+ * Discord draws stickers with com.discord.rlottie (Telegram's rlottie). The outer class name is minified,
+ * but RLottieDrawable$Companion, which carries the native functions, keeps its name, so we use that.
+ *   createWithJson(json, name, params[3], colors) → pointer, params[0] = frame count
+ *   getFrame(pointer, frame, bitmap, w, h, stride, clear)
+ *   destroy(pointer)
  */
 private object RLottie {
     var companion: Any? = null
@@ -87,7 +87,7 @@ private object RLottie {
     fun ready(cl: ClassLoader) {
         if (companion != null) return
         val comp = cl.loadClass("com.discord.rlottie.RLottieDrawable\$Companion")
-        // 바깥 클래스를 초기화하면 네이티브 라이브러리가 올라온다
+        // Initializing the outer class loads the native library
         var outer: Class<*>? = null
         try {
             outer = comp.declaringClass ?: comp.enclosingClass
@@ -101,7 +101,7 @@ private object RLottie {
             inst = f?.get(null)
         } catch (_: Throwable) {
         }
-        // 이 Companion 에는 생성자가 없다 (R8 이 지웠다). 네이티브 함수는 this 를 쓰지 않으니 빈 객체를 만든다
+        // This Companion has no constructor (R8 removed it). The native functions don't use this, so create an empty instance
         if (inst == null) {
             try {
                 val unsafeCls = Class.forName("sun.misc.Unsafe")
@@ -148,7 +148,7 @@ private fun empty(b: Bitmap): Boolean {
     return seen < 4
 }
 
-/** args: [json, size, progress] → base64 PNG (디스코드가 그리는 것과 같은 모양) */
+/** args: [json, size, progress] → base64 PNG (same look as Discord draws) */
 private object RenderLottie : Function1<List<Any?>, Any?> {
     override fun invoke(args: List<Any?>): Any? {
         val json = args.getOrNull(0) as? String ?: throw IllegalArgumentException("no json")
@@ -162,7 +162,7 @@ private object RenderLottie : Function1<List<Any?>, Any?> {
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         try {
             val frames = if (params[0] > 0) params[0] else 1
-            // 처음 장면, 비어 있으면 몇 군데 더
+            // The first frame; if empty, try a few other spots
             val tries = intArrayOf((frames * progress).toInt(), 0, frames * 2 / 5, frames / 2, frames / 4)
             var i = 0
             while (i < tries.size) {

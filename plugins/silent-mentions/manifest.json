@@ -3,12 +3,16 @@
 	"id": "yumistra.silent-mentions",
 	"name": "Silent Mentions",
 	"description": "Mention people without notifying them.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "AtIcon",
 	"version": "1.0.0",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

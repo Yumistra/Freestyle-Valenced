@@ -13,10 +13,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 설정과 저장:
- *  - 토큰은 안드로이드 키 저장소(Keystore)의 AES 키로 암호화해서 저장한다 (기기 밖으로 꺼낼 수 없는 키)
- *  - 최근 메시지 (지워졌을 때 내용을 알려고): 메모리 + 파일
- *  - 보낼 기록 (Message Logger 로): queue.jsonl, 3일이 지나면 지운다
+ * Settings and storage:
+ *  - The token is stored encrypted with an AES key from the Android Keystore (a key that can't leave the device)
+ *  - Recent messages (to know content when deleted): memory + file
+ *  - Records to send (to Message Logger): queue.jsonl, deleted after 3 days
  */
 object Store {
     private const val KEY_ALIAS = "discord-watch-token"
@@ -27,7 +27,7 @@ object Store {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    // ── 토큰 ────────────────────────────────────────────────────────────
+    // ── Token ────────────────────────────────────────────────────────────
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
@@ -70,7 +70,7 @@ object Store {
 
     fun hasToken(ctx: Context) = prefs(ctx).contains("token")
 
-    // ── 설정 ────────────────────────────────────────────────────────────
+    // ── Settings ────────────────────────────────────────────────────────────
     fun target(ctx: Context): String = prefs(ctx).getString("target", DEFAULT_TARGET)?.ifBlank { DEFAULT_TARGET } ?: DEFAULT_TARGET
     fun setTarget(ctx: Context, v: String) = prefs(ctx).edit().putString("target", v.trim()).apply()
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("enabled", false)
@@ -78,7 +78,7 @@ object Store {
     fun notify(ctx: Context) = prefs(ctx).getBoolean("notify", true)
     fun setNotify(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("notify", v).apply()
 
-    // ── 최근 메시지 ─────────────────────────────────────────────────────
+    // ── Recent messages ─────────────────────────────────────────────────────
     private val cache = object : LinkedHashMap<String, JSONObject>(256, 0.75f, false) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JSONObject>?) = size > CACHE_MAX
     }
@@ -141,7 +141,7 @@ object Store {
         }
     }
 
-    // ── 보낼 기록 ───────────────────────────────────────────────────────
+    // ── Records to send ───────────────────────────────────────────────────────
     private fun queueFile(ctx: Context) = File(ctx.filesDir, "queue.jsonl")
 
     @Synchronized
@@ -149,7 +149,7 @@ object Store {
         queueFile(ctx).appendText(line.toString() + "\n")
     }
 
-    /** 3일 안의 기록 (오래된 건 지운다) */
+    /** Records within 3 days (older ones are deleted) */
     @Synchronized
     fun queue(ctx: Context): List<String> {
         val f = queueFile(ctx)
@@ -166,7 +166,7 @@ object Store {
         return keep
     }
 
-    /** 3일 안의 기록을 꺼내고 큐를 비운다 (디스코드가 받을 준비가 됐을 때) */
+    /** Takes records within 3 days and empties the queue (when Discord is ready to receive) */
     @Synchronized
     fun takeQueue(ctx: Context): List<String> {
         val keep = queue(ctx)
@@ -174,7 +174,7 @@ object Store {
         return keep
     }
 
-    /** 읽기만 (화면 표시용) */
+    /** Read only (for display) */
     @Synchronized
     fun queueSize(ctx: Context): Int {
         val f = queueFile(ctx)

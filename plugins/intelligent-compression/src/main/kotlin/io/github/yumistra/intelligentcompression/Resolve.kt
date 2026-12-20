@@ -17,12 +17,12 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * 디스코드가 파일을 준비하는 곳(MediaManagerModule.resolveToMediaFilePath, 그리고 compressVideo)을 네이티브에서 가로챈다.
- * (새 디스코드는 MediaManager 가 TurboModule 이라 JS 에서는 바꿀 수 없다)
+ * Intercepts, in native code, where Discord prepares files (MediaManagerModule.resolveToMediaFilePath, and compressVideo).
+ * (In new Discord versions MediaManager is a TurboModule and can't be changed from JS)
  *
- *  1. 업로드 한도(JS 가 알려 준다) 안이면 → 원본 그대로 (allowOptimization=false, skipVideoTranscode=true)
- *  2. 넘으면 → 사진은 Images, 영상은 디스코드 변환기 + 길이로 계산한 비트레이트(encodingConfig), 소리는 Audio
- *  3. 그래도 안 되면 → 거부
+ *  1. Within the upload limit (reported by JS) → original as is (allowOptimization=false, skipVideoTranscode=true)
+ *  2. Over it → images via Images, videos via Discord's transcoder + a bitrate computed from duration (encodingConfig), audio via Audio
+ *  3. Still too big → reject
  */
 internal object Config {
     @Volatile
@@ -34,14 +34,14 @@ internal object Config {
     @Volatile
     var videos = true
 
-    /** "discord" = 디스코드 변환기, "avc" = 직접 H.264, "hevc" = 직접 H.265 */
+    /** "discord" = Discord's transcoder, "avc" = our own H.264, "hevc" = our own H.265 */
     @Volatile
     var codec = "avc"
 }
 
 private class Rejected(val reason: String) : RuntimeException(reason)
 
-/** 설정 화면에 보여 줄 진단 */
+/** Diagnostics shown in the settings screen */
 internal object Diag {
     @Volatile
     var calls = 0
@@ -63,7 +63,7 @@ internal object Diag {
 }
 
 internal object Resolve {
-    /** 우리가 원래 함수를 부를 때 붙이는 표시 (그건 가로채지 않는다) */
+    /** Marker added when we call the original function (those calls aren't intercepted) */
     const val MARK = "__intelligentCompression"
 
     @Volatile
@@ -72,7 +72,7 @@ internal object Resolve {
     @Volatile
     var resolveMethod: Method? = null
 
-    /** 알림은 JS 가 가져가서 디스코드 토스트로 띄운다 (toasts 네이티브 함수) */
+    /** Notices are taken by JS and shown as Discord toasts (the toasts native function) */
     val toasts = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
     fun toast(text: String) {
@@ -98,10 +98,10 @@ internal object Resolve {
         return "" + Math.max(1L, Math.round(b / 1024.0)) + " KB"
     }
 
-    // ── ReadableMap (JavaOnlyMap) 다루기 ─────────────────────────────────────
+    // ── Working with ReadableMap (JavaOnlyMap) ─────────────────────────────────────
     private fun mapClass(): Class<*> = Class.forName("com.facebook.react.bridge.JavaOnlyMap", true, loader)
 
-    /** 원래 옵션을 복사해서 고친 새 맵 */
+    /** A new map copied from the original options and modified */
     fun options(src: Any?, booleans: Array<Any>, encoding: Any?): Any {
         val c = mapClass()
         val readable = Class.forName("com.facebook.react.bridge.ReadableMap", true, loader)
@@ -148,7 +148,7 @@ internal object Resolve {
         }
     }
 
-    // ── 디스코드 원래 함수를 부르고 결과를 기다리기 ────────────────────────────
+    // ── Calling Discord's original function and waiting for the result ────────────────────────────
     private class Waiter : InvocationHandler {
         val latch = CountDownLatch(1)
 
@@ -187,7 +187,7 @@ internal object Resolve {
         }
     }
 
-    /** 원래 resolveToMediaFilePath 를 불러서 끝날 때까지 기다린다 (작업 스레드에서만) */
+    /** Calls the original resolveToMediaFilePath and waits until it finishes (worker thread only) */
     fun callOriginal(module: Any, uri: String, options: Any): String {
         val m = resolveMethod ?: throw IllegalStateException("no resolve method")
         val promiseClass = m.parameterTypes[2]
@@ -222,7 +222,7 @@ internal object Resolve {
         }
     }
 
-    // ── 가로채기 ─────────────────────────────────────────────────────────────
+    // ── Interception ─────────────────────────────────────────────────────────────
     fun handle(param: XC_MethodHook.MethodHookParam) {
         val args = param.args
         if (args.size < 3) return
@@ -233,7 +233,7 @@ internal object Resolve {
         Diag.calls++
         Diag.last = "got " + uri
         val module = param.thisObject ?: return
-        // 원래 함수는 건너뛰고 작업 스레드에서 직접 처리
+        // Skip the original function and handle it directly on a worker thread
         param.result = null
         val t = Thread(Job(module, uri, options, promise), "intelligent-compression-resolve")
         t.priority = Thread.NORM_PRIORITY - 1
@@ -254,7 +254,7 @@ internal object Resolve {
                 val msg = t.message ?: t.toString()
                 Diag.last = Diag.last + " → error: " + msg
                 toast("Intelligent Compression failed: " + msg)
-                // 마지막 수단: 디스코드가 하던 대로
+                // Last resort: what Discord would have done
                 try {
                     resolvePromise(promise, callOriginal(module, uri, options(options, arrayOf(), currentEncoding(options))))
                 } catch (t2: Throwable) {
@@ -290,14 +290,14 @@ internal object Resolve {
         if (kind == "other" || (kind == "image" && !Config.images) || (kind == "video" && !Config.videos) || size <= 0) {
             return callOriginal(module, uri, options(options, arrayOf(), currentEncoding(options)))
         }
-        // 1. 한도 안이면 원본 그대로
+        // 1. Within the limit: original as is
         if (size <= limit) {
             val out = callOriginal(module, uri, original)
             val outSize = Files.size(out)
-            // HEIC 처럼 호환 형식으로 바뀌며 커질 수 있으니 한 번 더 본다
+            // Check once more, since conversion to a compatible format (like HEIC) can make it larger
             if (outSize <= 0 || outSize <= limit) return out
         }
-        // 2. 넘으면 거의 딱 맞게
+        // 2. Over the limit: fit it almost exactly
         if (kind == "gif") throw Rejected("GIFs can't be compressed (" + fmt(size) + " > " + fmt(limit) + ")")
         if (kind == "image") {
             val r = try {
@@ -315,8 +315,8 @@ internal object Resolve {
     }
 
     /**
-     * 우리가 만든 파일을 디스코드 자신의 준비 과정(원본 그대로 복사)에 한 번 더 통과시킨다.
-     * 그러면 디스코드가 직접 만든 파일과 같은 곳·같은 모양이 되어 업로더가 그대로 받아 준다.
+     * Passes our file through Discord's own preparation step once more (a plain copy of the original).
+     * That puts it in the same place and shape as files Discord makes itself, so the uploader accepts it as is.
      */
     private fun adopt(module: Any, file: String, options: Any?): String {
         return try {
@@ -329,7 +329,7 @@ internal object Resolve {
         }
     }
 
-    // ── 영상 ─────────────────────────────────────────────────────────────────
+    // ── Video ─────────────────────────────────────────────────────────────────
     private const val MIN_VIDEO_BPS = 48_000.0
     private const val BITS_PER_PIXEL = 0.08
     private const val MIN_SHORT_SIDE = 144.0
@@ -363,7 +363,7 @@ internal object Resolve {
             } catch (_: Throwable) {
             }
         }
-        // 트랙별 정보 (영상 프레임 수·비트레이트, 소리 비트레이트)
+        // Per-track info (video frame count and bitrate, audio bitrate)
         try {
             val ex = MediaExtractor()
             val u = Uri.parse(uri)
@@ -405,7 +405,7 @@ internal object Resolve {
         val m = meta(uri)
         val seconds = m.durationMs / 1000.0
         if (!(seconds > 0)) throw Rejected("Can't read the video length")
-        // 소리 비트레이트: 트랙 정보 → 없으면 (전체 - 영상)으로 짐작
+        // Audio bitrate: from track info → otherwise estimated as (total - video)
         var srcAudio = m.audioBps
         if (srcAudio < 0) srcAudio = 0
         else if (srcAudio == 0L) {
@@ -417,7 +417,7 @@ internal object Resolve {
 
         val target = limit * 0.97
         val totalBps = (target - 64 * 1024) * 8.0 / seconds
-        // 소리 몫: 전체의 12% 정도 (24~128kbps). 원래 소리가 그보다 작으면 그대로 옮긴다
+        // Audio share: about 12% of the total (24–128 kbps). If the original audio is smaller, copy it as is
         val audioTarget = Math.round(Math.min(Math.max(totalBps * 0.12, 24_000.0), 128_000.0)).toInt()
         val reencodeAudio = srcAudio > audioTarget * 1.15
         var audioBps = if (reencodeAudio) audioTarget else srcAudio.toInt()
@@ -426,7 +426,7 @@ internal object Resolve {
 
         var best: String? = null
         var bestSize = 0L
-        // 직접 인코딩 (설정): H.264 High / H.265. 기기가 못 하면 디스코드 변환기로
+        // Our own encoding (setting): H.264 High / H.265. Falls back to Discord's transcoder if the device can't
         var own: String? = if (Config.codec == "hevc") Encoder.HEVC else if (Config.codec == "avc") Encoder.AVC else null
         if (own == Encoder.HEVC && Encoder.encoderFor(Encoder.HEVC) == null) {
             toast("This device can't encode H.265 — using H.264")
@@ -439,10 +439,10 @@ internal object Resolve {
             val fps = if (videoBps < 300_000) Math.min(m.fps, 20.0) else if (videoBps < 2_000_000) Math.min(m.fps, 30.0) else Math.min(m.fps, 60.0)
             val w = if (m.width > 0) m.width.toDouble() else 1280.0
             val h = if (m.height > 0) m.height.toDouble() else 720.0
-            // H.265 는 같은 비트레이트로 더 큰 화면을 감당한다
+            // H.265 handles a larger frame at the same bitrate
             val bpp = if (own == Encoder.HEVC) 0.035 else if (own == Encoder.AVC) 0.06 else BITS_PER_PIXEL
             var scale = Math.min(1.0, Math.sqrt(videoBps / (fps * bpp) / (w * h)))
-            // H.265 는 원본 해상도를 더 오래 지킨다 (긴 변 2560 까지, 기기 인코더가 못 하면 Encoder.fit 이 줄인다)
+            // H.265 keeps the original resolution longer (up to 2560 on the long side; Encoder.fit shrinks it if the device encoder can't)
             scale = Math.min(scale, (if (own == Encoder.HEVC) 2560.0 else 1920.0) / Math.max(w, h))
             scale = Math.max(scale, Math.min(1.0, MIN_SHORT_SIDE / Math.min(w, h)))
             var out: String? = null
@@ -458,7 +458,7 @@ internal object Resolve {
             if (out == null) {
                 val enc = encodingConfig(even16(w * scale), even16(h * scale), fps, Math.round(videoBps).toInt(), m.rotation)
                 out = callOriginal(module, uri, options(options, arrayOf("allowOptimization", true, "isLowQuality", false, "skipVideoTranscode", false, "useOriginalIfSmaller", false), enc))
-                // 디스코드 변환기는 소리를 그대로 옮기므로 소리만 따로 줄인다
+                // Discord's transcoder copies audio as is, so audio is reduced separately
                 if (reencodeAudio) {
                     try {
                         out = Audio.reencode(out, audioBps)
@@ -487,7 +487,7 @@ internal object Resolve {
     }
 }
 
-/** resolveToMediaFilePath / compressVideo 앞에서 */
+/** Before resolveToMediaFilePath / compressVideo */
 internal object OnResolve : XC_MethodHook() {
     override fun beforeHookedMethod(param: MethodHookParam) {
         try {

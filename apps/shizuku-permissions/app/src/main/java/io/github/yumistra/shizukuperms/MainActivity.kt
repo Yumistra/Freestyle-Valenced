@@ -28,18 +28,18 @@ import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
 
 /**
- * Shizuku Permissions: Shizuku(셸 권한)로 다른 앱(디스코드)에 권한을 준다.
+ * Shizuku Permissions: grants permissions to another app (Discord) via Shizuku (shell privileges).
  *
- * Valenced 플러그인이 freestyleperms://open 으로 연다. 홈 화면에는 없고, 연 앱이 디스코드일 때만 그 앱의 권한을 보여 준다.
- * - 런타임 권한, 개발용 권한: pm grant / pm revoke
- * - 앱 작업(appop) 권한 (다른 앱 위에 표시, 모든 파일 접근 등): appops set
- * - 배터리 최적화 제외, 백그라운드 제한 없음
- * 서명, 시스템 권한은 Shizuku 로도 줄 수 없어서 끌 수 없게 보여 준다.
+ * The Valenced plugin opens it with freestyleperms://open. It isn't on the home screen and only shows permissions when the opening app is Discord.
+ * - Runtime and development permissions: pm grant / pm revoke
+ * - App-op permissions (display over other apps, all files access etc.): appops set
+ * - Battery optimization exemption, no background restriction
+ * Signature and system permissions can't be granted even with Shizuku, so they're shown as non-toggleable.
  */
 class MainActivity : Activity() {
 
     companion object {
-        /** Shizuku 관리 앱 패키지: 원본 Shizuku, Shevery */
+        /** Shizuku manager app packages: original Shizuku, Shevery */
         private val MANAGERS = listOf("moe.shizuku.privileged.api", "com.hamondev.shevery")
     }
 
@@ -53,9 +53,9 @@ class MainActivity : Activity() {
 
     private var target: String = ""
 
-    /** 명령은 성공했는데 안드로이드가 유지하지 않은 것 (앱이 그 권한을 요청하지 않으면 그렇다) */
+    /** Commands that succeeded but Android didn't keep (happens when the app doesn't request that permission) */
     private val notKept = mutableSetOf<String>()
-    /** 안드로이드가 거절한 것과 이유 */
+    /** What Android refused, and why */
     private val refused = mutableMapOf<String, String>()
 
     private val permissionListener = Shizuku.OnRequestPermissionResultListener { _, _ -> main.post { refresh() } }
@@ -91,10 +91,10 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // ── 대상 앱 ───────────────────────────────────────────────────────────
-    /** 이 화면을 연 앱. 디스코드(패키지 이름을 바꾼 것 포함)가 아니면 빈 값 */
+    // ── Target app ───────────────────────────────────────────────────────────
+    /** The app that opened this screen. Empty if it isn't Discord (renamed packages included) */
     private fun pickTarget(i: Intent?): String {
-        // 여는 쪽이 인텐트에 넣은 referrer 는 지운다. 그래야 getReferrer 가 시스템이 정한 진짜 여는 앱을 준다
+        // Remove any referrer the caller put in the intent, so getReferrer returns the real caller as determined by the system
         i?.removeExtra(Intent.EXTRA_REFERRER)
         i?.removeExtra(Intent.EXTRA_REFERRER_NAME)
         val ref = try {
@@ -107,7 +107,7 @@ class MainActivity : Activity() {
         return if (isDiscord(pkg)) pkg else ""
     }
 
-    /** 디스코드 앱인지: 디스코드의 화면(com.discord.…)을 가지고 있다 */
+    /** Whether it's the Discord app: it has Discord's activity (com.discord.…) */
     private fun isDiscord(pkg: String): Boolean {
         if (pkg == "com.discord") return true
         return try {
@@ -122,7 +122,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // ── 화면 ──────────────────────────────────────────────────────────────
+    // ── UI ──────────────────────────────────────────────────────────────
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 
     private fun text(s: String, size: Float, bold: Boolean = false, dim: Boolean = false): TextView {
@@ -186,7 +186,7 @@ class MainActivity : Activity() {
     }
 
     private fun goBack() {
-        // 대상 앱(디스코드)으로 돌아간다
+        // Go back to the target app (Discord)
         val launch = if (target.isNotBlank()) packageManager.getLaunchIntentForPackage(target) else null
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -211,8 +211,8 @@ class MainActivity : Activity() {
         when (shizukuState()) {
             Ready.NO_PERMISSION -> Shizuku.requestPermission(1)
             Ready.NOT_RUNNING -> {
-                // Shizuku 앱을 열어서 켜게 한다
-                // Shizuku 나 그 포크(Shevery)
+                // Open the Shizuku app so the user can start it
+                // Shizuku or its fork (Shevery)
                 val open = MANAGERS.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
                 if (open != null) startActivity(open) else toast("Install and start Shizuku first")
             }
@@ -220,10 +220,10 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 셸 인자 하나로 감싼다 */
+    /** Quotes a single shell argument */
     private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
-    /** Shizuku 로 셸 명령을 실행한다. (종료 코드, 출력) */
+    /** Runs a shell command via Shizuku. (exit code, output) */
     private fun shell(cmd: String): Pair<Int, String> {
         val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
@@ -234,7 +234,7 @@ class MainActivity : Activity() {
         return code to (out + err).trim()
     }
 
-    // ── 권한 목록 ─────────────────────────────────────────────────────────
+    // ── Permission list ─────────────────────────────────────────────────────────
     private enum class Kind { RUNTIME, DEVELOPMENT, APPOP, SPECIAL, UNKNOWN, AUTO, NO, UNAVAILABLE }
 
     private class Item(
@@ -244,7 +244,7 @@ class MainActivity : Activity() {
         val granted: Boolean,
         val grant: String?,
         val revoke: String?,
-        /** 이름 아래 덧붙이는 설명 (왜 못 바꾸는지 등) */
+        /** Note shown under the name (why it can't be changed etc.) */
         val note: String? = null,
     ) {
         val key get() = "$kind/$name"
@@ -262,7 +262,7 @@ class MainActivity : Activity() {
         shizukuButton.visibility = if (state == Ready.READY) View.GONE else View.VISIBLE
         shizukuButton.text = if (state == Ready.NOT_RUNNING) "Open Shizuku" else "Allow Shizuku"
         list.removeAllViews()
-        // 디스코드가 아니면 모두 허용할 것이 없다
+        // If it isn't Discord, there's nothing to grant
         allButton.visibility = if (target.isBlank()) View.GONE else View.VISIBLE
         if (target.isBlank()) {
             list.addView(text("Open this from the Shizuku Permissions plugin in Discord.", 15f), matchWidth(top = 12f))
@@ -330,7 +330,7 @@ class MainActivity : Activity() {
             return
         }
         if (target.isBlank()) return
-        // 한 번 거절되거나 유지되지 않은 것은 다시 하지 않는다
+        // Don't retry ones that were refused or not kept once
         val todo = items(target).filter { !it.granted && it.grant != null && it.key !in notKept && !refused.containsKey(it.key) }
         if (todo.isEmpty()) {
             toast("Everything is already granted")
@@ -339,7 +339,7 @@ class MainActivity : Activity() {
         run(todo.map { it to true })
     }
 
-    /** 바꾸고 나서 실제로 바뀌었는지 다시 읽어 확인한다 */
+    /** After changing, read again to confirm it actually changed */
     private fun run(changes: List<Pair<Item, Boolean>>) {
         if (shizukuState() != Ready.READY) {
             requestShizuku()
@@ -362,7 +362,7 @@ class MainActivity : Activity() {
                     refused.remove(item.key)
                 } else {
                     failed++
-                    // 첫 줄은 "Exception occurred …" 라서 그다음 줄의 이유를 쓴다
+                    // The first line is "Exception occurred …", so use the reason on the next line
                     val reason = out.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() && !it.startsWith("Exception occurred") } ?: "exit $code"
                     refused[item.key] = reason.substringAfter(": ").take(120)
                 }
@@ -394,10 +394,10 @@ class MainActivity : Activity() {
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
-    // ── 권한 읽기 ─────────────────────────────────────────────────────────
+    // ── Reading permissions ─────────────────────────────────────────────────────────
     private fun short(name: String) = name.substringAfterLast('.').replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
 
-    /** appop 이름 (android:system_alert_window → SYSTEM_ALERT_WINDOW) */
+    /** App-op name (android:system_alert_window → SYSTEM_ALERT_WINDOW) */
     private fun opName(op: String) = op.removePrefix("android:").uppercase()
 
     private fun opMode(op: String, uid: Int, pkg: String): Int {
@@ -409,11 +409,11 @@ class MainActivity : Activity() {
         }
     }
 
-    /** 방해 금지 접근을 받은 앱인지. 안드로이드 버전마다 저장하는 곳이 달라서 둘 다 본다 */
+    /** Whether the app has Do Not Disturb access. Android versions store it in different places, so both are checked */
     private fun dndAllowed(pkg: String): Boolean {
         val secure = shell("settings get secure enabled_notification_policy_access_packages").second
         if (secure.split(':').any { it.trim() == pkg }) return true
-        // 새 버전: dumpsys notification 의 "Allowed condition providers" 아래에 나온다
+        // Newer versions: listed under "Allowed condition providers" in dumpsys notification
         val dump = shell("dumpsys notification").second.lines()
         val start = dump.indexOfFirst { it.contains("Allowed condition providers", ignoreCase = true) }
         if (start < 0) return false
@@ -441,7 +441,7 @@ class MainActivity : Activity() {
                 null
             }
             if (pi == null) {
-                // 이 기기에 없는 권한 (다른 앱이 만들었거나 더 새 안드로이드 것). 줘 보기는 할 수 있다
+                // Permission not on this device (defined by another app or a newer Android). Granting can still be tried
                 out += Item(short(name), name, Kind.UNKNOWN, granted, "pm grant $qp ${q(name)}", "pm revoke $qp ${q(name)}", "May fail, Android doesn't know this permission")
                 continue
             }
@@ -466,7 +466,7 @@ class MainActivity : Activity() {
                     out += Item(short(name), name, Kind.NO, granted, null, null)
             }
         }
-        // 매니페스트와 상관없이 줄 수 있는 것
+        // Grantable regardless of the manifest
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         out += Item(
             "Ignore battery optimizations",
@@ -485,7 +485,7 @@ class MainActivity : Activity() {
             "appops set $qp RUN_ANY_IN_BACKGROUND allow",
             "appops set $qp RUN_ANY_IN_BACKGROUND ignore",
         )
-        // 설정의 "특별한 앱 접근" 항목들. 디스코드가 요청한 권한으로 이미 나온 건 빼고
+        // Settings' "Special app access" items, excluding ones already listed among Discord's requested permissions
         val declaredOps = names.mapNotNull { n -> AppOpsManager.permissionToOp(n) }.toSet()
         val ops = mutableListOf(
             Triple("Display over other apps", "android:system_alert_window", 1),
@@ -505,7 +505,7 @@ class MainActivity : Activity() {
             out += Item(title, opName(op), Kind.SPECIAL, mode == AppOpsManager.MODE_ALLOWED, "appops set $qp ${opName(op)} allow", "appops set $qp ${opName(op)} default")
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            // 안 쓰는 앱이면 권한을 자동으로 거두는 것
+            // Auto-revoking permissions from unused apps
             val mode = opMode("android:auto_revoke_permissions_if_unused", uid, pkg)
             out += Item(
                 "Keep permissions when unused",
@@ -516,15 +516,15 @@ class MainActivity : Activity() {
                 "appops set $qp AUTO_REVOKE_PERMISSIONS_IF_UNUSED default",
             )
         }
-        // 방해 금지 접근: 앱이 요청만 하면 셸로 줄 수 있다
-        // 다른 앱의 방해 금지 접근 상태는 앱이 읽을 수 없어서 셸로 읽는다
+        // Do Not Disturb access: can be granted via shell as long as the app requests it
+        // Apps can't read another app's DND access state, so read it via shell
         val dndOn = shizukuState() == Ready.READY && try {
             dndAllowed(pkg)
         } catch (_: Throwable) {
             false
         }
         out += Item("Do Not Disturb access", "notification policy", Kind.SPECIAL, dndOn, "cmd notification allow_dnd $qp", "cmd notification disallow_dnd $qp")
-        // 앱 안에 그 기능용 부분(서비스, 수신기)이 있어야 켤 수 있는 것. 디스코드에는 없다
+        // Needs a component for that feature (service, receiver) in the app to enable. Discord has none
         val needs = "Discord has no part for this, so it can't be turned on"
         for (t in listOf("Accessibility", "Notification access", "Device admin", "Default apps")) {
             out += Item(t, t, Kind.UNAVAILABLE, false, null, null, needs)

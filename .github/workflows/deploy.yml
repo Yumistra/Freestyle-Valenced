@@ -31,8 +31,8 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           for p in "platforms;android-36" "platforms;android-37" "build-tools;36.0.0"; do "$SDKM" --install "$p" > /dev/null || echo "skip $p"; done
-      # 네이티브(Kotlin) 플러그인. Gradle 내려받기가 가끔 시간 초과라 3번까지 다시 한다.
-      # 끝내 실패하면 배포하지 않는다 (plugin.jar 없이 나가면 받은 사람은 안드로이드 부분이 안 켜진다)
+      # Native (Kotlin) plugins. The Gradle download sometimes times out, so retry up to 3 times.
+      # If it still fails, don't deploy (shipping without plugin.jar leaves the Android part disabled for users)
       - name: Build native plugins
         run: |
           for i in 1 2 3; do

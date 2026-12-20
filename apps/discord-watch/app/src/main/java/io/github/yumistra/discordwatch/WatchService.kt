@@ -17,7 +17,7 @@ import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 플러그인에 보여 줄 상태 */
+/** Status shown to the plugin */
 object Status {
     @Volatile var running = false
     @Volatile var state = "Off"
@@ -30,10 +30,10 @@ object Status {
 }
 
 /**
- * 계속 돌면서 게이트웨이 연결을 유지한다 (안드로이드가 끄지 않게 고정 알림을 띄운다).
- *  - 받은 메시지를 기억해 두고, 지워지거나 고쳐지면 기록을 남긴다
- *  - 내 DM 이나 나를 멘션한 메시지가 지워지면 휴대폰 알림 (디스코드 앱이 켜져 있으면 플러그인이 알리니 안 한다)
- *  - 기록은 디스코드(Message Logger 플러그인)에 보낸다. 디스코드가 켜지면 다시 보낸다 (플러그인이 겹치는 건 걸러 낸다)
+ * Keeps running to hold the gateway connection (shows a persistent notification so Android doesn't kill it).
+ *  - Remembers received messages and records deletions and edits
+ *  - Phone notification when your DMs or messages mentioning you are deleted (skipped when the Discord app is running, since the plugin notifies)
+ *  - Records are sent to Discord (the Message Logger plugin), and resent when Discord starts (the plugin filters duplicates)
  */
 class WatchService : Service() {
     companion object {
@@ -58,10 +58,10 @@ class WatchService : Service() {
         private val sender = Handler(Looper.getMainLooper())
 
         /**
-         * 쌓인 기록을 디스코드로 보낸다. 작은 조각으로, 0.3초 간격으로.
-         * 한 번에 큰 방송 (수백 KB) 을 여러 개 보내면 받는 쪽 안드로이드 통로가 넘쳐서
-         * "Can't deliver broadcast" 로 디스코드가 꺼진다.
-         * drain: 보낸 줄은 큐에서 뺀다 (디스코드가 화면에 있고 받을 준비가 됐다고 알려 왔을 때만)
+         * Sends queued records to Discord in small chunks, 0.3 s apart.
+         * Sending several large broadcasts (hundreds of KB) at once overflows the receiver's Android binder
+         * and Discord crashes with "Can't deliver broadcast".
+         * drain: sent lines are removed from the queue (only when Discord is in the foreground and has said it's ready)
          */
         fun deliver(ctx: Context, drain: Boolean = false) {
             val lines = if (drain) Store.takeQueue(ctx) else Store.queue(ctx)
@@ -83,14 +83,14 @@ class WatchService : Service() {
             Status.lastSent = System.currentTimeMillis()
         }
 
-        /** 방송 하나의 크기 (글자 수). 안드로이드 통로는 앱 전체가 1MB 를 나눠 쓴다 */
+        /** Size of one broadcast (characters). The Android binder buffer is 1 MB shared across the whole app */
         const val CHUNK = 24_000
 
         private fun send(ctx: Context, target: String, lines: String) {
             val i = Intent(ACTION).setPackage(target).putExtra("lines", lines)
             try {
                 if (Build.VERSION.SDK_INT >= 34) {
-                    // 받는 쪽이 보낸 앱을 확인할 수 있게
+                    // So the receiver can verify the sending app
                     ctx.sendBroadcast(i, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
                 } else ctx.sendBroadcast(i)
             } catch (_: Throwable) {
@@ -149,7 +149,7 @@ class WatchService : Service() {
     }
 
     private fun running(text: String): Notification {
-        // 누르면 디스코드를 연다 (이 앱은 화면이 없다)
+        // Tapping opens Discord (this app has no UI)
         val launch = packageManager.getLaunchIntentForPackage(Store.target(this)) ?: Intent()
         val open = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH_RUN)
@@ -181,7 +181,7 @@ class WatchService : Service() {
         }
     }
 
-    // ── 이벤트 ──────────────────────────────────────────────────────────
+    // ── Events ──────────────────────────────────────────────────────────
     private fun onDispatch(type: String, raw: Any?) {
         if (type == "SESSIONS_REPLACE") return sessions(raw as? JSONArray)
         val d = raw as? JSONObject
@@ -223,7 +223,7 @@ class WatchService : Service() {
         main.post { Control.reportSoon(this) }
     }
 
-    /** 디스코드 앱(휴대폰)이 연결돼 있는지: 우리 말고 다른 모바일 세션 */
+    /** Whether the Discord app (phone) is connected: a mobile session other than ours */
     private fun sessions(list: JSONArray?) {
         val arr = list ?: return
         val mine = gateway?.mySession
@@ -235,8 +235,8 @@ class WatchService : Service() {
         }
         val was = Status.discordOpen
         Status.discordOpen = open
-        // 쌓인 기록은 디스코드(플러그인)가 화면에 돌아와 받을 준비가 됐다고 알려 올 때 보낸다 (DeliverReceiver).
-        // 여기서 보내면 디스코드가 화면 뒤에 있을 수 있다
+        // Queued records are sent when Discord (the plugin) comes back to the foreground and reports it's ready (DeliverReceiver).
+        // Sending from here might hit Discord while it's in the background
         if (open && !was) main.postDelayed({ Control.reportSoon(this) }, 1500)
     }
 
@@ -277,7 +277,7 @@ class WatchService : Service() {
         val line = JSONObject().put("t", "edit").put("at", System.currentTimeMillis()).put("g", old.opt("guild_id") ?: JSONObject.NULL).put("m", next).put("before", before)
         Store.enqueue(this, line)
         Status.edited++
-        // 디스코드가 켜져 있으면 바로 받는다 (꺼져 있으면 아무도 안 받고, 켤 때 플러그인이 전부 다시 달라고 한다)
+        // If Discord is running it receives right away (if not, nobody does, and the plugin asks for everything again on start)
         sendNow(line)
         main.post { Control.reportSoon(this) }
     }
@@ -295,13 +295,13 @@ class WatchService : Service() {
         main.post { Control.reportSoon(this) }
     }
 
-    // ── 반응 ────────────────────────────────────────────────────────────
-    /** 최근에 본 사람 (반응을 뺀 사람 이름을 같이 보내려고). 반응 빼기 이벤트에는 사람 정보가 없다 */
+    // ── Reactions ────────────────────────────────────────────────────────────
+    /** Recently seen users (to include the name of whoever removed a reaction). Reaction remove events carry no user info */
     private val users = object : LinkedHashMap<String, JSONObject>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, JSONObject>?) = size > 3000
     }
 
-    /** 뺀 반응 (메시지:사람:이모지 → 시각). 다시 단 것은 뺀 적이 있을 때만 보낸다 (모든 반응을 보내지 않게) */
+    /** Removed reactions (message:user:emoji → time). Re-adds are only sent if there was a removal (so not every reaction is sent) */
     private val removedAt = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > 5000
     }

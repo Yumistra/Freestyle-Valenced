@@ -3,12 +3,16 @@
 	"id": "yumistra.reaction-words",
 	"name": "Reaction+",
 	"description": "Spell words with letter reactions, and long press the add reaction button to react with every emoji on a message.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "ReactionIcon",
 	"version": "1.0.5",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js",

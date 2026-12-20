@@ -1,4 +1,4 @@
-//! Kotlin 쪽 io.github.yumistra.intelligentcompression.Native 의 external 함수들
+//! external functions of io.github.yumistra.intelligentcompression.Native on the Kotlin side
 use crate::{faststart, image};
 use jni::objects::{JByteBuffer, JClass, JString};
 use jni::sys::{jbyteArray, jint, jlong, jstring};
@@ -18,7 +18,7 @@ pub extern "system" fn Java_io_github_yumistra_intelligentcompression_Native_ver
     env.new_string(concat!("iccore ", env!("CARGO_PKG_VERSION"), " (mozjpeg, libwebp)")).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
 }
 
-/// 픽셀(RGBA, 직접 버퍼)을 target 이하로. 결과 앞 1바이트: 0=JPEG, 1=WebP. 너무 크면 null
+/// Pixels (RGBA, direct buffer) under target. First byte of the result: 0=JPEG, 1=WebP. null if too large
 #[no_mangle]
 pub extern "system" fn Java_io_github_yumistra_intelligentcompression_Native_compress(
     mut env: JNIEnv, _c: JClass, buf: JByteBuffer, w: jint, h: jint, target: jlong,

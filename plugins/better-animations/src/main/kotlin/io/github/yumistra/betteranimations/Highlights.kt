@@ -18,9 +18,9 @@ import java.lang.reflect.Modifier
 import java.util.WeakHashMap
 
 /**
- * 메시지 줄 효과 중 View 속성으로 읽을 수 없는 것 (원형 펼치기, 흐림)을 장식 그리기에 알려 주는 곳.
- * 또 효과가 도는 동안 목록을 매 프레임 다시 그리게 한다: 줄 속성(이동·투명도)만 바뀌면 안드로이드는
- * 목록을 다시 그리지 않아서, 목록 캔버스에 그리는 장식(멘션 배경)은 옛 자리에 머문다.
+ * Where message row effects that can't be read from View properties (circular reveal, blur) are shared with decoration drawing.
+ * Also redraws the list every frame while effects run: when only row properties (offset/opacity) change, Android doesn't
+ * redraw the list, so decorations drawn on the list canvas (mention backgrounds) stay in their old place.
  */
 internal object RowFx {
     class Reveal(val cx: Float, val cy: Float, val radius: Float, val startAt: Long, val duration: Long, val interpolator: TimeInterpolator)
@@ -34,15 +34,15 @@ internal object RowFx {
 }
 
 /**
- * 멘션(핑) 노란 배경 같은 "메시지 뒤 배경"이 메시지 효과를 그대로 따라가게 한다.
+ * Makes "behind the message" backgrounds like the yellow mention highlight follow message effects.
  *
- * 디스코드는 이 배경을 메시지 줄 안이 아니라 채팅 목록의 ItemDecoration 이 목록 캔버스에 따로 그린다
- * (352: l9.a → l9.b.b(Canvas, View)). 그 그리기는 줄의 위치 이동(translationY)만 반영하고
- * 크기·회전·투명도는 모른다. 그래서 메시지가 커지며·흐려지며 나타나는 동안 배경만 제자리·제 크기로 있다가
- * 효과가 끝나면 맞아떨어진다.
+ * Discord draws this background not inside the message row but separately on the list canvas via the chat list's ItemDecoration
+ * (352: l9.a → l9.b.b(Canvas, View)). That drawing only reflects the row's translation (translationY),
+ * not scale, rotation or opacity. So while a message grows or fades in, the background stays at its own place and size
+ * and only lines up once the effect ends.
  *
- * 채팅 목록에 붙은 ItemDecoration 들을 찾아, 그 안에서 "(Canvas, View) 로 줄 하나를 그리는" 메서드를 감싼다.
- * 그리는 동안만 캔버스에 그 줄의 변환(View.getMatrix)·투명도·원형 펼치기(잘라내기)·흐림을 걸어 준다.
+ * We find the ItemDecorations attached to the chat list and wrap the method in them that "draws one row with (Canvas, View)".
+ * Only while drawing, the canvas gets that row's transform (View.getMatrix), opacity, circular reveal (clip) and blur.
  */
 internal class Highlights(private val rvClass: Class<*>, private val log: (String, Throwable?) -> Unit) {
     private val done = HashSet<Class<*>>()
@@ -52,12 +52,12 @@ internal class Highlights(private val rvClass: Class<*>, private val log: (Strin
     var count = 0
         private set
 
-    /** 채팅 목록이 처음 그려지기 전에 한 번 (장식은 목록을 만들 때 붙는다) */
+    /** Once before the chat list is first drawn (decorations are attached when the list is created) */
     fun scan(list: ViewGroup) {
         for (deco in decorations(list)) {
             val cls = deco.javaClass
             if (!done.add(cls)) continue
-            // 장식 자신 또는 그 필드(그리기 도우미)에 있는 (Canvas, View) → void 메서드
+            // (Canvas, View) → void methods on the decoration itself or its fields (drawing helpers)
             val targets = ArrayList<Method>()
             targets.addAll(drawRowMethods(cls))
             var c: Class<*>? = cls
@@ -79,7 +79,7 @@ internal class Highlights(private val rvClass: Class<*>, private val log: (Strin
         }
     }
 
-    /** 목록의 ArrayList 필드 중에 ItemDecoration(목록 캔버스에 그리는 것)이 든 것 */
+    /** The list's ArrayList field containing ItemDecorations (things that draw on the list canvas) */
     private fun decorations(list: ViewGroup): List<Any> {
         val out = ArrayList<Any>()
         var c: Class<*>? = list.javaClass
@@ -99,7 +99,7 @@ internal class Highlights(private val rvClass: Class<*>, private val log: (Strin
         return out
     }
 
-    /** onDraw(Canvas, RecyclerView, State) 를 가진 클래스 */
+    /** Classes that have onDraw(Canvas, RecyclerView, State) */
     private fun isDecoration(cls: Class<*>): Boolean {
         var c: Class<*>? = cls
         while (c != null && c != Any::class.java) {
@@ -128,7 +128,7 @@ internal class Highlights(private val rvClass: Class<*>, private val log: (Strin
                                 val save = apply(canvas, view)
                                 if (save < 0) return
                                 param.setObjectExtra("baSave", save)
-                                // 흐림: 도우미가 그리는 걸 따로 받아서 같은 세기로 흐리게 해 붙인다
+                                // Blur: capture what the helper draws separately, blur it with the same strength and composite it
                                 val radius = RowFx.blur[view] ?: 0f
                                 if (radius >= 0.5f && Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
                                     val node = nodes.getOrPut(view) { RenderNode("ba-highlight") }
@@ -166,8 +166,8 @@ internal class Highlights(private val rvClass: Class<*>, private val log: (Strin
     }
 
     /**
-     * 줄이 크기·회전·투명도 변환 중이면 캔버스에 같은 변환을 건다. 건 게 없으면 -1.
-     * 도우미는 (left + translationX, top + translationY) 에 그리므로, 그 이동은 빼고 줄 행렬 전체를 다시 건다:
+     * If the row is transforming in scale, rotation or opacity, apply the same transform to the canvas. -1 if nothing was applied.
+     * The helper draws at (left + translationX, top + translationY), so remove that offset and apply the full row matrix again:
      * T(left, top) · M · T(−left − tx, −top − ty)
      */
     private fun apply(canvas: Canvas, v: View): Int {
@@ -186,7 +186,7 @@ internal class Highlights(private val rvClass: Class<*>, private val log: (Strin
         val l = v.left + v.translationX
         val t = v.top + v.translationY
         if (reveal != null) {
-            // 줄이 원형으로 펼쳐지는 것과 같은 원으로 잘라 그린다 (같은 시작 시각·길이·곡선으로 계산)
+            // Clip with the same circle as the row's circular reveal (computed with the same start time, duration and curve)
             val elapsed = SystemClock.uptimeMillis() - reveal.startAt
             val f = if (reveal.duration <= 0) 1f else (elapsed.toFloat() / reveal.duration).coerceIn(0f, 1f)
             if (f >= 1f) {

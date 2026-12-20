@@ -18,10 +18,10 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 암호화 (Discord Watch 앱과 Message Logger 플러그인에 같은 코드가 있다. 패키지 이름만 다르다).
- *  - ChaCha20-Poly1305: 32바이트 키, 12바이트 nonce (매번 새로), 결과 = nonce + 암호문(태그 포함)
- *  - X25519 일회용 키 교환 + HKDF-SHA256 → 주고받을 때마다 새 키
- *  - 봉투: "1.<받는 키 id>.<보내는 쪽 일회용 공개키>.<암호문>" (base64url), 안은 gzip
+ * Encryption (the same code exists in the Discord Watch app and the Message Logger plugin; only the package name differs).
+ *  - ChaCha20-Poly1305: 32-byte key, 12-byte nonce (fresh each time), output = nonce + ciphertext (tag included)
+ *  - Ephemeral X25519 key exchange + HKDF-SHA256 → a new key for every exchange
+ *  - Envelope: "1.<recipient key id>.<sender ephemeral public key>.<ciphertext>" (base64url), gzip inside
  */
 object Seal {
     private val random = SecureRandom()
@@ -30,7 +30,7 @@ object Seal {
     fun randomKey(): ByteArray = ByteArray(32).also { random.nextBytes(it) }
 
     private fun chacha(): Cipher {
-        // 안드로이드(Conscrypt) 이름, 자바 이름
+        // Android (Conscrypt) name, Java name
         for (name in arrayOf("ChaCha20/Poly1305/NoPadding", "ChaCha20-Poly1305")) {
             try {
                 return Cipher.getInstance(name)
@@ -57,7 +57,7 @@ object Seal {
         return c.doFinal(box, 12, box.size - 12)
     }
 
-    // ── base64url (android.util.Base64 없이, 양쪽 같은 결과) ─────────────
+    // ── base64url (without android.util.Base64, same result on both sides) ─────────────
     private const val B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
     fun b64(b: ByteArray): String {
@@ -140,16 +140,16 @@ object Seal {
         return m.doFinal(data)
     }
 
-    /** HKDF-SHA256 (32바이트 하나) */
+    /** HKDF-SHA256 (a single 32-byte block) */
     private fun hkdf(secret: ByteArray, salt: ByteArray): ByteArray {
         val prk = hmac(salt, secret)
         return hmac(prk, INFO.toByteArray(Charsets.UTF_8) + byteArrayOf(1))
     }
 
-    /** 공개키 → 짧은 id (받는 쪽이 어느 키로 열지 알게) */
+    /** Public key → short id (so the recipient knows which key to open with) */
     fun idOf(pubRaw: ByteArray): String = b64(MessageDigest.getInstance("SHA-256").digest(pubRaw).copyOf(9))
 
-    /** 받는 쪽 공개키로 잠근다. 매번 새 일회용 키를 만든다 */
+    /** Seals with the recipient's public key. A new ephemeral key is made every time */
     fun seal(recipientPub: ByteArray, plain: ByteArray): String {
         val eph = newPair()
         val ephPub = eph.public.encoded
@@ -159,10 +159,10 @@ object Seal {
         return "1." + id + "." + b64(ephPub) + "." + b64(box)
     }
 
-    /** 봉투의 받는 키 id (없으면 null) */
+    /** Recipient key id of an envelope (null if missing) */
     fun recipientOf(env: String): String? = env.split('.').takeIf { it.size == 4 && it[0] == "1" }?.get(1)
 
-    /** 내 키로 연다. 맞지 않거나 바뀌었으면 예외 */
+    /** Opens with my key. Throws if it doesn't match or was tampered with */
     fun open(myPair: KeyPair, env: String): ByteArray {
         val p = env.split('.')
         require(p.size == 4 && p[0] == "1") { "bad envelope" }
@@ -174,11 +174,11 @@ object Seal {
     }
 }
 
-/** 최근 일회용 키 몇 개 (받는 쪽이 열 때 고른다) */
+/** A few recent ephemeral keys (the recipient picks one when opening) */
 class KeyRing(private val keep: Int) {
     private val pairs = LinkedHashMap<String, KeyPair>()
 
-    /** 새 키를 만들고 공개키(base64url)를 돌려준다 */
+    /** Makes a new key and returns its public key (base64url) */
     @Synchronized
     fun fresh(): String {
         val p = Seal.newPair()
@@ -188,7 +188,7 @@ class KeyRing(private val keep: Int) {
         return Seal.b64(pub)
     }
 
-    /** 연다. once 면 쓴 키를 버린다 */
+    /** Opens. With once, the used key is discarded */
     @Synchronized
     fun open(env: String, once: Boolean): ByteArray {
         val id = Seal.recipientOf(env) ?: throw IllegalArgumentException("bad envelope")

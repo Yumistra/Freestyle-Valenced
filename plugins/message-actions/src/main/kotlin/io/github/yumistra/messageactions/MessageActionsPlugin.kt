@@ -46,45 +46,45 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Message Actions 의 네이티브 부분: 메시지 바로 밑에 디스코드 버튼 줄 끼워 넣기.
+ * Native part of Message Actions: inserts a row of Discord buttons right below a message.
  *
- * 채팅 목록(ChatListView, RecyclerView)은 네이티브라 JS 는 "어느 메시지인지"만 안다.
- * 손가락이 닿은 줄을 기억해 두었다가, JS 가 showActions 를 부르면
- *  - 그 줄 아래에 빈 자리를 만들어 밑의 메시지를 민다 (RecyclerView 의 장식 여백 = getItemDecorInsetsForChild)
- *  - 그 자리에 디스코드 버튼(크기·글꼴·색·눌림 애니메이션을 디스코드와 같게)을 그린다 (RecyclerView 오버레이)
- *  - 누른 버튼의 id 를 돌려준다.
- * 디스코드는 버전에 따라 안쪽 이름(androidx 포함)을 줄여 버리므로, 이름 대신 모양으로 찾거나(Recycler)
- * 안드로이드 기본 메서드(onInterceptTouchEvent/onTouchEvent)를 잡는다.
+ * The chat list (ChatListView, RecyclerView) is native, so JS only knows "which message".
+ * We remember the row the finger touched, and when JS calls showActions we
+ *  - make space under that row and push the messages below (RecyclerView decoration insets = getItemDecorInsetsForChild)
+ *  - draw Discord buttons there (same size, font, color and press animation as Discord) (RecyclerView overlay)
+ *  - return the id of the pressed button.
+ * Discord minifies internal names (androidx included) depending on the version, so we find things by shape (Recycler)
+ * or hook Android framework methods (onInterceptTouchEvent/onTouchEvent) instead of names.
  */
 
 private const val ACCESSORIES_VIEW = "com.discord.chat.presentation.message.MessageAccessoriesView"
 private const val FONT_MANAGER = "com.facebook.react.common.assets.ReactFontManager"
-/** 이보다 오래전에 닿은 줄은 쓰지 않는다 */
+/** Rows touched longer ago than this aren't used */
 private const val TOUCH_TTL = 10000L
-/** 메시지를 옆으로 당길 때 보이는 연필 아이콘 (SwipeHelper 가 이 리소스로 editIcon 을 만든다) */
+/** Pencil icon shown when swiping a message sideways (SwipeHelper builds editIcon from this resource) */
 private const val SWIPE_EDIT_ICON = "ic_swipe_edit"
 private const val SWIPE_REPLY_ICON = "ic_swipe_reply"
-/** 버튼으로 바꿨을 때 당기는 동안 보일 아이콘 (디스코드 ⋯ 아이콘) */
+/** Icon shown while swiping when switched to buttons (Discord's ⋯ icon) */
 private const val BUTTONS_ICON = "design_components_icon_native_redesign_generated_images_morehorizontalicon"
 
-// 디스코드 버튼 (design/components/Button/native/ButtonConstants: sm)
+// Discord button (design/components/Button/native/ButtonConstants: sm)
 private const val BUTTON_HEIGHT = 32f
 private const val BUTTON_PADDING_H = 12f
 private const val BUTTON_ICON = 16f
 private const val BUTTON_ICON_GAP = 6f
 private const val BUTTON_BORDER = 1f
-/** 눌렀을 때 줄어드는 양 (PressableScale 의 scaleAmountInPx 기본값) */
+/** How much it shrinks when pressed (default scaleAmountInPx of PressableScale) */
 private const val PRESS_SHRINK_PX = 8f
 private const val BUTTON_GAP = 8f
 private const val ROW_TOP = 4f
 private const val ROW_BOTTOM = 8f
 
-/** 디스코드 스프링 (design/animation/reanimated/spring/springPresets) */
+/** Discord springs (design/animation/reanimated/spring/springPresets) */
 private class Spring(val mass: Double, val stiffness: Double, val damping: Double, val clamp: Boolean) {
     private val w0 = sqrt(stiffness / mass)
     private val zeta = damping / (2 * sqrt(stiffness * mass))
 
-    /** 0 에서 출발해 1 로 가는 위치 */
+    /** Position going from 0 to 1 */
     fun at(t: Double): Double {
         val x = if (zeta < 1) {
             val wd = w0 * sqrt(1 - zeta * zeta)
@@ -95,7 +95,7 @@ private class Spring(val mass: Double, val stiffness: Double, val damping: Doubl
         return if (clamp) min(1.0, x) else x
     }
 
-    /** 거의 멈출 때까지 (ms) */
+    /** Until almost stopped (ms) */
     val settleMs: Long = ((ln(1000.0) / (min(zeta, 1.0) * w0)) * 1000).toLong().coerceIn(120L, 1500L)
 }
 
@@ -130,7 +130,7 @@ private fun mix(a: Int, b: Int, t: Float): Int {
     return (ch(24) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
 }
 
-/** 손가락 아래의 줄 */
+/** The row under the finger */
 private fun childUnder(parent: ViewGroup, x: Float, y: Float): View? {
     for (i in parent.childCount - 1 downTo 0) {
         val c = parent.getChildAt(i)
@@ -153,7 +153,7 @@ private class Colors(val bg: Int, val bgActive: Int, val border: Int, val border
     }
 }
 
-/** RecyclerView 쪽 일 (모양으로 찾은 Recycler 위에서) */
+/** RecyclerView-side work (on top of the Recycler found by shape) */
 private class Rv(private val r: Recycler) {
     private val invalidateDecor: Method? = try {
         r.rv.getMethod("invalidateItemDecorations")
@@ -161,7 +161,7 @@ private class Rv(private val r: Recycler) {
         null
     }
 
-    /** 항목 id (어댑터가 고정 id 를 쓴다. 없으면 위치로) */
+    /** Item id (the adapter uses stable ids; otherwise by position) */
     fun idOf(list: View, child: View): Long? {
         val pos = r.adapterPosition(list, child) ?: byName(list, child) ?: return null
         if (pos < 0) return null
@@ -169,7 +169,7 @@ private class Rv(private val r: Recycler) {
         return if (id == -1L) -1000L - pos else id
     }
 
-    /** 모양으로 못 찾았을 때: 이름이 남아 있으면 RecyclerView 공개 메서드로 */
+    /** When not found by shape: RecyclerView public methods, if the names survive */
     private val namedCache = HashMap<String, Method?>()
     private fun named(list: View, name: String, child: View): Any? = try {
         val m = namedCache.getOrPut(name) {
@@ -186,14 +186,14 @@ private class Rv(private val r: Recycler) {
 
     private fun byName(list: View, child: View): Int? = named(list, "getChildAdapterPosition", child) as? Int
 
-    /** 0 = 멈춤 */
+    /** 0 = stopped */
     fun scrollState(list: View): Int = r.scrollState(list)
 
     /**
-     * 여백을 다시 재고 바로 다시 배치한다.
-     * RN 화면 안이라 requestLayout 이 위로 올라가지 않아서(ReactViewGroup 이 막음) 직접 measure/layout 해야 한다
-     * (디스코드도 목록을 바꿀 때 measureAndLayout 으로 이렇게 한다).
-     * 장식 여백은 매번 getItemDecorInsetsForChild 를 거치므로 invalidateItemDecorations 가 없어도 된다
+     * Re-measures the insets and lays out again right away.
+     * Inside an RN screen requestLayout doesn't propagate up (ReactViewGroup blocks it), so measure/layout must be called directly
+     * (Discord does the same with measureAndLayout when changing lists).
+     * Decoration insets always go through getItemDecorInsetsForChild, so invalidateItemDecorations isn't needed
      */
     fun relayout(list: View) {
         try {
@@ -212,7 +212,7 @@ private class Rv(private val r: Recycler) {
     }
 }
 
-/** 디스코드 버튼 하나 */
+/** A single Discord button */
 private class ButtonView(
     ctx: Context,
     val id: String,
@@ -285,7 +285,7 @@ private class ButtonView(
         scaleY = s
     }
 
-    /** 누르기/떼기 (디스코드 ON_PRESS_SPRING 으로 줄어들고 색이 진해짐) */
+    /** Press/release (shrinks and darkens with Discord's ON_PRESS_SPRING) */
     fun press(down: Boolean) {
         pressAnim?.cancel()
         val start = pressAmount
@@ -298,7 +298,7 @@ private class ButtonView(
         })
     }
 
-    /** 확인 상태로 (글자·색이 바뀜) */
+    /** Into the confirm state (text and color change) */
     fun arm() {
         armed = true
         if (confirmLabel.isNotEmpty()) {
@@ -317,7 +317,7 @@ private class ButtonView(
     }
 }
 
-/** 메시지 밑 버튼 줄 하나 (한 번에 하나만) */
+/** A button row under a message (only one at a time) */
 private class Bar(
     val list: ViewGroup,
     val rv: Rv,
@@ -335,14 +335,14 @@ private class Bar(
     private val container = LinearLayout(ctx)
     private val buttons = ArrayList<ButtonView>()
     private val fullHeight = dp(ROW_TOP + BUTTON_HEIGHT + ROW_BOTTOM)
-    /** 지금 끼워 넣은 자리 높이 (px) */
+    /** Height of the currently inserted space (px) */
     var height = 0
         private set
     private var progress = 0f
     private var anim: ValueAnimator? = null
-    /** 버튼 줄이 없을 때 이 메시지가 있던 위치 (펼치고 접는 동안 여기 맞춘다) */
+    /** Where this message was without the button row (kept aligned there while expanding/collapsing) */
     private var originTop = Int.MIN_VALUE
-    /** 지난 프레임에 맞춘 위치 (그 사이 사용자가 스크롤했는지 알아보려고) */
+    /** Position aligned on the last frame (to tell whether the user scrolled in between) */
     private var lastTarget = Int.MIN_VALUE
     private var startListHeight = 0
     private var compensating = false
@@ -355,7 +355,7 @@ private class Bar(
     private var downY = 0f
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     private val clip = Rect()
-    /** 버튼을 누른 손가락을 떼거나 취소될 때까지 목록 대신 받는다 */
+    /** Takes the touch instead of the list until the finger that pressed a button lifts or cancels */
     private var capturing = false
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         update()
@@ -406,7 +406,7 @@ private class Bar(
         animateTo(1f)
     }
 
-    /** 메시지 글자가 시작하는 x (아바타 오른쪽) */
+    /** x where the message text starts (right of the avatar) */
     private fun contentInset(row: View): Int? {
         try {
             val cls = row.javaClass.classLoader?.loadClass(ACCESSORIES_VIEW) ?: return null
@@ -449,13 +449,13 @@ private class Bar(
         return null
     }
 
-    /** 펼치기(1)·접기(0). 디스코드 기본 스프링 */
+    /** Expand (1) / collapse (0). Discord's default spring */
     private fun animateTo(target: Float, onEnd: () -> Unit = {}) {
         anim?.cancel()
         val start = progress
         val row = findRow()
         if (row != null) {
-            // 처음 펼칠 때, 또는 펼쳐 둔 사이에 스크롤했으면 지금 위치를 기준으로
+            // On first expand, or if scrolled while expanded, use the current position as the reference
             if (originTop == Int.MIN_VALUE || row.top != lastTarget) originTop = row.top
             compensating = true
         } else {
@@ -482,8 +482,8 @@ private class Bar(
     }
 
     /**
-     * 이 메시지는 제자리에 두고 밑의 메시지만 밀고 당긴다 (화면 밑에 닿으면 위로 자란다).
-     * 사용자가 스크롤하거나 목록 크기가 바뀌면(키보드) 그만둔다
+     * Keeps this message in place and only pushes/pulls the messages below (grows upward when it reaches the bottom of the screen).
+     * Stops if the user scrolls or the list size changes (keyboard)
      */
     private fun keepRow() {
         if (!compensating || originTop == Int.MIN_VALUE) return
@@ -499,7 +499,7 @@ private class Bar(
         lastTarget = findRow()?.top ?: want
     }
 
-    /** 매 프레임 (그리기 직전): 버튼 줄 위치 맞추기 */
+    /** Every frame (right before drawing): align the button row */
     private fun update() {
         val row = findRow()
         if (row == null) {
@@ -511,7 +511,7 @@ private class Bar(
         val y = (row.bottom + dp(ROW_TOP)).toFloat()
         if (container.translationX != x) container.translationX = x
         if (container.translationY != y) container.translationY = y
-        // 자리만큼만 보인다 (밑의 메시지와 겹치지 않게)
+        // Only visible within its space (so it doesn't overlap the message below)
         val visible = max(0, height - dp(ROW_TOP))
         clip.set(-dp(8f), -dp(4f), container.width + dp(8f), min(container.height + dp(4f), visible))
         container.clipBounds = clip
@@ -527,14 +527,14 @@ private class Bar(
         return null
     }
 
-    /** 목록의 onInterceptTouchEvent 앞에서. true 면 목록 대신 우리가 받는다 */
+    /** Before the list's onInterceptTouchEvent. true means we take it instead of the list */
     fun intercept(e: MotionEvent): Boolean {
         if (e.actionMasked != MotionEvent.ACTION_DOWN) return capturing
         capturing = false
         if (closing) return false
         val b = buttonAt(e.x, e.y)
         if (b == null) {
-            // 다른 곳을 누르면 닫힌다 (누른 건 그대로 전달)
+            // Tapping elsewhere closes it (the tap itself still goes through)
             close("")
             return false
         }
@@ -546,7 +546,7 @@ private class Bar(
         return true
     }
 
-    /** 목록의 onTouchEvent 앞에서. true 면 목록에 넘기지 않는다 */
+    /** Before the list's onTouchEvent. true means it isn't passed to the list */
     fun touch(e: MotionEvent): Boolean {
         if (!capturing) return false
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) capturing = false
@@ -631,9 +631,9 @@ private class Bar(
 private class Touched(val list: WeakReference<ViewGroup>, val row: WeakReference<View>, val at: Long)
 
 /**
- * 당기기 아이콘을 그리는 SwipeHelper. 이름(SwipeHelper, editIcon, drawContextArea)이 줄여져 있어도
- * 채팅 목록 → ItemTouchHelper(장식 목록 안) → 콜백 으로 찾아가서, 필드 모양(Drawable 둘 이상 + Context)으로 알아본다.
- * 연필 아이콘 필드는 ic_swipe_edit 리소스와 같은 그림인 것으로 고른다.
+ * The SwipeHelper that draws the swipe icon. Even if its names (SwipeHelper, editIcon, drawContextArea) are minified,
+ * we follow chat list → ItemTouchHelper (in the decoration list) → callback and recognize it by field shape (two or more Drawables + a Context).
+ * The pencil icon field is the one with the same image as the ic_swipe_edit resource.
  */
 private class SwipeIcon(val cls: Class<*>, val field: java.lang.reflect.Field, val context: java.lang.reflect.Field?)
 
@@ -654,7 +654,7 @@ private fun looksLikeSwipeHelper(c: Class<*>): Boolean {
 
 private fun findSwipeIcon(list: ViewGroup, rvClass: Class<*>): Pair<Any, SwipeIcon>? {
     val seen = java.util.IdentityHashMap<Any, Boolean>()
-    // 목록 필드 중 ArrayList (장식·터치 리스너 목록) 안의 객체들 → 그 필드들
+    // Objects inside ArrayList fields of the list (decoration and touch listener lists) → their fields
     for (f in allFields(rvClass)) {
         if (!java.util.List::class.java.isAssignableFrom(f.type)) continue
         val items = try {
@@ -687,9 +687,9 @@ private fun pickEditIcon(ctx: Context, helper: Any): SwipeIcon? {
     val drawables = c.declaredFields.filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == android.graphics.drawable.Drawable::class.java }
     drawables.forEach { it.isAccessible = true }
     val contextField = c.declaredFields.firstOrNull { !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == Context::class.java }?.apply { isAccessible = true }
-    // 이름이 남아 있으면 그대로
+    // Use names directly if they survive
     drawables.firstOrNull { it.name == "editIcon" }?.let { return SwipeIcon(c, it, contextField) }
-    // 같은 리소스라도 테마·캐시에 따라 ConstantState 가 다를 수 있어서, 그려 본 모양(투명도)으로 비교한다
+    // Even the same resource can have a different ConstantState depending on theme/cache, so compare by the rendered shape (alpha)
     val res = (contextField?.get(helper) as? Context ?: ctx)
     fun load(name: String): android.graphics.drawable.Drawable? {
         val id = res.resources.getIdentifier(name, "drawable", res.packageName)
@@ -705,7 +705,7 @@ private fun pickEditIcon(ctx: Context, helper: Any): SwipeIcon? {
     if (edit != null) {
         drawables.firstOrNull { f -> valueOf(f)?.let { sameShape(it, edit) } == true }?.let { return SwipeIcon(c, it, contextField) }
     }
-    // 답장 아이콘이 아닌 나머지 하나
+    // The remaining one that isn't the reply icon
     val reply = load(SWIPE_REPLY_ICON)
     if (reply != null && drawables.size == 2) {
         val others = drawables.filter { f -> valueOf(f)?.let { sameShape(it, reply) } != true }
@@ -714,10 +714,10 @@ private fun pickEditIcon(ctx: Context, helper: Any): SwipeIcon? {
     return null
 }
 
-/** 두 그림의 모양이 같은지 (작게 그려서 투명도만 비교. 색칠·틴트는 무시) */
+/** Whether two drawables have the same shape (drawn small and compared by alpha only; color/tint ignored) */
 private fun sameShape(a: android.graphics.drawable.Drawable, b: android.graphics.drawable.Drawable): Boolean {
     fun render(d: android.graphics.drawable.Drawable): android.graphics.Bitmap? {
-        // 원래 그림의 크기(bounds)를 건드리지 않게 복사본으로
+        // Use a copy so the original drawable's bounds aren't touched
         val copy = d.constantState?.newDrawable()?.mutate() ?: return null
         val bmp = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ALPHA_8)
         copy.setBounds(0, 0, 32, 32)
@@ -745,11 +745,11 @@ val messageActionsPlugin = plugin {
     start {
         var touched: Touched? = null
         var active: Bar? = null
-        /** 자리를 더해 둔 줄: [마지막으로 넣은 bottom, 더한 양] */
+        /** Rows with added space: [last bottom set, amount added] */
         val added = WeakHashMap<View, IntArray>()
 
         val cl = classLoader
-        // 디스코드 버전마다 안쪽 이름이 바뀔 수 있다. 못 찾으면 JS 가 오류 로그를 복사하게 이유를 "err:…" 로 돌려준다
+        // Internal names may change between Discord versions. If not found, return the reason as "err:…" so JS can copy it into the error log
         var recyclerError = ""
         val recycler = try {
             Recycler(cl)
@@ -777,7 +777,7 @@ val messageActionsPlugin = plugin {
             if (family.isNullOrEmpty()) return null
             if (fonts.containsKey(family)) return fonts[family]
             var tf: Typeface? = null
-            // RN 과 같은 곳 (assets/fonts/<이름>.ttf|.otf). 안 되면 RN 의 글꼴 관리자 (이름이 남아 있으면)
+            // Same place as RN (assets/fonts/<name>.ttf|.otf). Otherwise RN's font manager (if its name survives)
             for (ext in listOf(".ttf", ".otf")) {
                 if (tf != null) break
                 tf = try {
@@ -803,7 +803,7 @@ val messageActionsPlugin = plugin {
             return tf
         }
 
-        // 세게 당기기가 "버튼"이면 당길 때 연필 대신 ⋯ 아이콘
+        // If the hard swipe is set to "buttons", show a ⋯ icon instead of the pencil while swiping
         var swipeButtons = false
         val buttonIcons = WeakHashMap<Any, android.graphics.drawable.Drawable>()
         var swipeTries = 0
@@ -835,9 +835,9 @@ val messageActionsPlugin = plugin {
             }
         }
 
-        /** 처음 채팅 목록을 만질 때 한 번 SwipeHelper 를 찾아, 캔버스에 그리는 메서드들 앞에서 아이콘을 바꾼다 */
+        /** Finds the SwipeHelper once when the chat list is first touched, and swaps the icon before the methods that draw on the canvas */
         fun findSwipe(list: ViewGroup) {
-            // 못 찾으면 몇 번 더 (채팅 목록이 다 준비되기 전일 수 있다)
+            // If not found, retry a few times (the chat list may not be fully ready yet)
             if (swipeIcon != null || swipeTries >= 5) return
             swipeTries++
             try {
@@ -869,7 +869,7 @@ val messageActionsPlugin = plugin {
             }
         }
 
-        // 메시지를 누르기 시작한 줄을 기억하고, 버튼 줄이 떠 있으면 그 버튼 누르기를 먼저 받는다
+        // Remember the row where a press started, and if a button row is shown, handle its button presses first
         hooks.add(
             XposedHelpers.findAndHookMethod(
                 rvClass,
@@ -899,7 +899,7 @@ val messageActionsPlugin = plugin {
                 },
             ),
         )
-        // 채팅 목록이 onInterceptTouchEvent 를 따로 고쳐 쓰는 버전도 있어서, 손가락이 닿는 순간은 dispatchTouchEvent 에서도 기억한다
+        // Some versions override onInterceptTouchEvent on the chat list, so the moment of touch is also recorded in dispatchTouchEvent
         try {
             hooks.add(
                 XposedHelpers.findAndHookMethod(
@@ -939,7 +939,7 @@ val messageActionsPlugin = plugin {
                 },
             ),
         )
-        // 버튼 줄 자리만큼 그 메시지 아래 여백을 더한다 → RecyclerView 가 밑의 메시지를 민다
+        // Add space under that message equal to the button row → RecyclerView pushes the messages below
         val decor = recycler.decorInsets
         if (decor == null) {
             log.w("Item decoration insets not found; buttons will overlap the messages below")
@@ -970,7 +970,7 @@ val messageActionsPlugin = plugin {
 
         /**
          * args[0]: JSON {buttons:[{id,label,icon,colors:{bg,bgActive,border,borderActive,fg},confirm?:{label,colors}}], font:{family,size}, radius, inset}
-         * 돌려주는 값: 누른 버튼 id, 닫으면 "", 못 띄우면 "err:<이유>"
+         * Returns: the pressed button id, "" when closed, "err:<reason>" if it couldn't be shown
          */
         registerNativeAsyncMethod("${manifest.id}.showActions") { args ->
             val opts = try {

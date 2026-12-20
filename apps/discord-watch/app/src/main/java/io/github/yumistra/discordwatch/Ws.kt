@@ -11,10 +11,10 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 /**
- * 아주 작은 웹소켓 (wss 만). 게이트웨이 하나에 쓰려고 직접 만든 것 (okhttp 없이).
- *  - 받는 쪽: 글(text) 프레임, 이어지는 조각, ping 에 pong, close
- *  - 보내는 쪽: 글 프레임 (클라이언트라 마스크를 씌운다)
- * 콜백은 읽기 스레드에서 불린다.
+ * A tiny WebSocket client (wss only), hand-written for a single gateway connection (no okhttp).
+ *  - Receiving: text frames, continuation fragments, pong for ping, close
+ *  - Sending: text frames (masked, since we're the client)
+ * Callbacks are invoked on the reader thread.
  */
 class Ws(url: String, private val listener: Listener) {
     interface Listener {
@@ -191,7 +191,7 @@ class Ws(url: String, private val listener: Listener) {
         o.flush()
     }
 
-    /** 글 보내기 (실패하면 false) */
+    /** Sends text (false on failure) */
     fun send(text: String): Boolean = try {
         frame(0x1, text.toByteArray(Charsets.UTF_8))
         true
@@ -199,7 +199,7 @@ class Ws(url: String, private val listener: Listener) {
         false
     }
 
-    /** 정상 종료 (상대에게 close 를 보내고 끊는다). 콜백은 부르지 않는다 */
+    /** Graceful close (sends close to the peer and disconnects). Callbacks aren't invoked */
     fun close(code: Int) {
         if (done) return
         done = true
@@ -210,7 +210,7 @@ class Ws(url: String, private val listener: Listener) {
         closeSocket()
     }
 
-    /** 그냥 끊기. 콜백은 부르지 않는다 */
+    /** Just disconnect. Callbacks aren't invoked */
     fun cancel() {
         done = true
         closeSocket()

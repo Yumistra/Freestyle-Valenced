@@ -11,9 +11,9 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 
 /**
- * 메시지 글이 화면에 들어가기 직전(SimpleDraweeSpanTextView.setDraweeSpanStringBuilder)에
- * JS 가 넣어 둔 표시를 디스코드의 "(수정됨)"·시간 글자와 같은 모양으로 바꾼다 (Markers.kt).
- * (람다 대신 객체로 써서 kotlin.jvm.internal.Lambda 에 기대지 않는다)
+ * Right before message text goes on screen (SimpleDraweeSpanTextView.setDraweeSpanStringBuilder),
+ * the markers JS inserted are turned into the same look as Discord's "(edited)" and timestamp text (Markers.kt).
+ * (Written as objects instead of lambdas so it doesn't depend on kotlin.jvm.internal.Lambda)
  */
 private object Hooks {
     var unhook: XC_MethodHook.Unhook? = null
@@ -22,7 +22,7 @@ private object Hooks {
     val pushUnhooks = ArrayList<XC_MethodHook.Unhook>()
 
     fun start(scope: PluginScope) {
-        // 알림으로 온 메시지 기록 (화면이 없어도 되니 먼저)
+        // Record messages that arrive as notifications (doesn't need a screen, so first)
         try {
             Pushes.file = java.io.File(scope.storageDir, "pushed.jsonl")
             scope.registerNativeMethod("yumistra.everything-logger.takePushed", TakePushed)
@@ -48,7 +48,7 @@ private object Hooks {
             val names = StringBuilder()
             while (k < ms.size) {
                 val m = ms[k++]
-                // 알림 데이터(Map)를 받는 곳 전부: 푸시(onNotificationReceived), 앱이 띄우는 알림(showLocalNotification), 공통(showNotification)
+                // Every place that receives notification data (Map): push (onNotificationReceived), app-posted notifications (showLocalNotification), shared (showNotification)
                 if (m.name != "onNotificationReceived" && m.name != "showNotification" && m.name != "showLocalNotification") continue
                 val p = m.parameterTypes
                 var mapAt = -1
@@ -66,7 +66,7 @@ private object Hooks {
         } catch (t: Throwable) {
             Diag.error = t.toString()
         }
-        // 새 디스코드에는 NotificationClient 가 없다 → 푸시를 받는 서비스(onMessageReceived)에서 직접
+        // New Discord versions have no NotificationClient → hook the push service (onMessageReceived) directly
         if (pushUnhooks.isEmpty()) {
             try {
                 val svc = scope.classLoader.loadClass("com.discord.notifications.service.NotificationService")
@@ -94,12 +94,12 @@ private object Hooks {
         }
         try {
             RowBackground.listClass = scope.classLoader.loadClass("androidx.recyclerview.widget.RecyclerView")
-            // 우리 배경이 깔린 줄에 디스코드가 다른 배경을 넣을 때 (RowBackground.OnSetBackground)
+            // When Discord sets a different background on a row that has our background (RowBackground.OnSetBackground)
             bgUnhook = XposedBridge.hookMethod(android.view.View::class.java.getDeclaredMethod("setBackgroundDrawable", android.graphics.drawable.Drawable::class.java), OnSetBackground)
         } catch (t: Throwable) {
             Diag.error = t.toString()
         }
-        // 채팅 아래 반응 버튼의 빨간 (n)
+        // The red (n) on reaction buttons below chat messages
         try {
             Pills.start(scope.classLoader)
         } catch (t: Throwable) {
@@ -152,8 +152,8 @@ private object Status : Function1<List<Any?>, Any?> {
 private object KeepContext : Function1<android.content.Context, Unit> {
     override fun invoke(ctx: android.content.Context) {
         Tray.context = ctx.applicationContext ?: ctx
-        // 알림 앱이 보내는 기록 받기는 디스코드가 화면에 있을 때만 (JS 가 listen / mute 로 켜고 끈다).
-        // 디스코드는 알림 때문에 화면 없이 켜지기도 하는데, 그때 받기를 켜 두면 얼어 있는 동안 방송이 와서 꺼진다
+        // Receiving records from the companion app only while Discord is in the foreground (JS toggles it with listen / mute).
+        // Discord sometimes starts headless because of a notification; if receiving were on then, a broadcast arriving while frozen would kill it
     }
 }
 

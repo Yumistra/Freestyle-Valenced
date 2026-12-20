@@ -11,7 +11,7 @@ import android.text.style.RelativeSizeSpan
 import android.text.style.UpdateAppearance
 import android.view.View
 
-// JS(rows.ts)와 같아야 한다. 사용자가 칠 일이 없는 사용자 정의 영역 문자
+// Must match JS (rows.ts). Private use area characters users never type
 private const val FADE_START = ''
 private const val FADE_END = ''
 private const val LABEL_START = ''
@@ -20,22 +20,22 @@ private const val LABEL_END = ''
 private const val BG_START = '\uE005'
 private const val BG_SEPARATOR = '\uE006'
 private const val BG_END = '\uE007'
-/** 이 글자 하나 → 가로줄 (embed 구분선처럼) */
+/** This single character → a horizontal rule (like an embed divider) */
 private const val DIVIDER = '\uE008'
 
-/** 디스코드 "(수정됨)" 글자 크기 */
+/** Text size of Discord's "(edited)" label */
 private const val LABEL_SIZE = 0.75f
 
-/** 예전 내용 투명도 */
+/** Opacity of previous content */
 private const val FADE_ALPHA = 0.6f
 
 /**
- * - FADE_START 내용 FADE_END → 내용을 흐리게
- * - LABEL_START 색 LABEL_SEPARATOR 글자 LABEL_END → 디스코드 "(수정됨)"처럼 작게, 그 색으로
- * 뒤에서부터 처리해서 앞쪽 표시 위치가 바뀌지 않게 한다.
+ * - FADE_START content FADE_END → dims the content
+ * - LABEL_START color LABEL_SEPARATOR text LABEL_END → small, in that color, like Discord's "(edited)"
+ * Processed from the end so earlier marker positions don't shift.
  */
 internal fun styleMarkers(text: SpannableStringBuilder, view: View? = null) {
-    // 표시 글자(\uE000~\uE007)가 하나도 없으면 (거의 모든 메시지) 바로 끝낸다
+    // If there are no marker characters (\uE000–\uE007) at all (almost every message), return immediately
     if (!hasMarker(text)) return
     styleDividers(text)
     styleBackground(text, view)
@@ -75,7 +75,7 @@ internal fun styleMarkers(text: SpannableStringBuilder, view: View? = null) {
 }
 
 /**
- * BG_START 배경색,막대색 BG_SEPARATOR 줄들 BG_END → 그 줄들 뒤에 핑처럼 배경과 왼쪽 막대를 깐다 (수정 기록 부분만)
+ * BG_START background color,bar color BG_SEPARATOR lines BG_END → lays a mention-style background and left bar behind those lines (edit history part only)
  */
 private fun styleBackground(text: SpannableStringBuilder, view: View?) {
     var guard = 0
@@ -102,7 +102,7 @@ private fun styleBackground(text: SpannableStringBuilder, view: View?) {
     }
 }
 
-/** 가로줄 글자에 DividerSpan 을 씌운다 (글자는 그대로 두고 그 자리에 선을 그린다) */
+/** Applies DividerSpan to the rule character (the character stays; a line is drawn in its place) */
 private fun styleDividers(text: SpannableStringBuilder) {
     for (i in 0 until text.length) {
         if (text[i] == DIVIDER && text.getSpans(i, i + 1, DividerSpan::class.java).isEmpty())
@@ -111,7 +111,7 @@ private fun styleDividers(text: SpannableStringBuilder) {
 }
 
 /**
- * embed 의 구분선처럼 얇은 가로줄. 줄 높이는 글자보다 낮게, 색은 그 줄 글자색을 흐리게 (지워진 메시지면 빨갛게)
+ * A thin horizontal rule like an embed divider. Line height is lower than the text; color is that line's text color dimmed (red for deleted messages)
  */
 internal class DividerSpan : android.text.style.ReplacementSpan() {
     override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int {
@@ -147,7 +147,7 @@ private fun parse(v: String): Int? = try {
     null
 }
 
-/** 수정 기록이 어디부터 어디까지인지 표시만 한다 (그리는 건 RowBackground) */
+/** Only marks where the edit history starts and ends (drawing is done by RowBackground) */
 internal class HistoryMark(val bg: Int, val bar: Int)
 
 private fun hasMarker(text: CharSequence): Boolean {
@@ -165,7 +165,7 @@ private fun indexOf(text: CharSequence, c: Char): Int {
     return -1
 }
 
-// 내용의 다른 색 뒤에 붙어서 그 색까지 흐리게
+// Applied after the content's other colors so those are dimmed too
 private class FadeSpan(private val alpha: Float) : CharacterStyle(), UpdateAppearance {
     override fun updateDrawState(paint: TextPaint) {
         paint.alpha = (paint.alpha * alpha).toInt()

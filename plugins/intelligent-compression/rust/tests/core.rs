@@ -1,7 +1,7 @@
 use iccore::faststart;
 use iccore::image::{self, Img, Outcome};
 
-/// 결이 있는 시험 사진 (그라데이션 + 잡음)
+/// Textured test image (gradient + noise)
 fn photo(w: u32, h: u32, alpha_hole: bool) -> Img<'static> {
     let mut px = Vec::with_capacity((w * h * 4) as usize);
     let mut seed = 12345u32;
@@ -26,7 +26,7 @@ fn fits_target_and_picks_highest_quality() {
             assert!(!webp);
             assert!(bytes.len() as u64 <= target, "{} > {}", bytes.len(), target);
             assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
-            // 한 단계 높은 화질은 넘어야 한다 (가장 높은 화질을 골랐는지)
+            // One quality step higher must be too big (checks the highest quality was chosen)
             if quality < 100 {
                 let again = photo(800, 600, false);
                 assert!(image::encode(&again, quality + 1, false).len() as u64 > target);
@@ -94,12 +94,12 @@ fn faststart_moves_moov_and_shifts_offsets() {
     assert_eq!(got.len(), file.len());
     assert_eq!(&got[ftyp.len() + 4..ftyp.len() + 8], b"moov");
     assert_eq!(&got[ftyp.len() + moov.len() + 4..ftyp.len() + moov.len() + 8], b"mdat");
-    // 첫 샘플 위치가 moov 크기만큼 밀렸고, 그 자리에 정말 mdat 내용이 있다
+    // The first sample offset moved by the moov size, and mdat content is really there
     let off_at = ftyp.len() + moov.len() - 4;
     let off = u32::from_be_bytes(got[off_at..off_at + 4].try_into().unwrap()) as usize;
     assert_eq!(off, ftyp.len() + 8 + moov.len());
     assert_eq!(got[off], 7);
-    // 이미 앞에 있으면 그대로
+    // Unchanged if already in front
     assert_eq!(faststart::apply(path.to_str().unwrap()), path.to_str().unwrap());
     assert_eq!(std::fs::read(&path).unwrap(), got);
     std::fs::remove_dir_all(&dir).unwrap();

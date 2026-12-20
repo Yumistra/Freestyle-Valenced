@@ -1,6 +1,6 @@
 name: Shizuku Permissions app
 
-# 플러그인이 여는 도우미 앱 (apps/shizuku-permissions) 을 빌드해서 helper-apk 브랜치에 올린다
+# Builds the helper app the plugin opens (apps/shizuku-permissions) and pushes it to the helper-apk branch
 on:
   push:
     branches-ignore: ['helper-*', test-jars]
@@ -41,7 +41,7 @@ jobs:
           git add -A && git commit -qm "Shizuku Permissions from $GITHUB_REF_NAME $SHA"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" helper-apk
 
-  # 에뮬레이터에서 Shizuku 와 가짜 디스코드로 처음부터 끝까지 써 본다. 결과는 helper-test 브랜치에
+  # End-to-end run on an emulator with Shizuku and a fake Discord. Results go to the helper-test branch
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -71,7 +71,7 @@ jobs:
         run: gradle -p apps/shizuku-permissions :app:assembleRelease :testapp:assembleDebug
       - name: Download ${{ matrix.manager }}
         run: |
-          # 최신 릴리스(없으면 가장 최근 것)의 첫 apk
+          # First apk of the latest release (or the most recent one if none)
           URL=$(curl -s -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/${{ matrix.repo }}/releases?per_page=10" | python3 -c "import sys,json; print([a['browser_download_url'] for r in json.load(sys.stdin) for a in r['assets'] if a['name'].endswith('.apk')][0])")
           echo "$URL"
           curl -sL "$URL" -o shizuku.apk

@@ -15,7 +15,7 @@ android {
         versionName = "1.1.6"
     }
 
-    // 업데이트가 덮어써지게 늘 같은 키로 서명한다
+    // Always sign with the same key so updates install over the old version
     signingConfigs {
         create("fixed") {
             storeFile = file("../keystore.jks")

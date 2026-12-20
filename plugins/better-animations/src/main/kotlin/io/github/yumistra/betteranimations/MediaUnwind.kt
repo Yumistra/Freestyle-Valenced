@@ -6,9 +6,9 @@ import android.view.ViewGroup
 import kotlin.math.abs
 
 /**
- * 사진·동영상 보기를 닫을 때, 다른 플러그인이 사진에 걸어 둔 회전·확대(예: ImageUtils 의 두 손가락 회전)를
- * 닫는 효과와 같은 시간·곡선으로 원래대로 되돌린다. 그래야 썸네일 자리로 돌아갈 때 각도가 맞는다.
- * 회전이 걸린 큰 뷰만 고른다 (디스코드 곳곳의 작은 화살표 아이콘 등은 건드리지 않음).
+ * When closing the photo/video viewer, undoes rotation/zoom other plugins applied to the photo (e.g. ImageUtils' two-finger rotate)
+ * with the same duration and curve as the close effect, so the angle matches when returning to the thumbnail.
+ * Only large rotated views are picked (small arrow icons all over Discord are left alone).
  */
 internal object MediaUnwind {
     private fun norm(deg: Float): Float {

@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# 에뮬레이터에서 도우미 앱을 끝까지 써 본다: Shizuku 켜기, 가짜 디스코드로 열기, Shizuku 허락, 모두 허용, 결과 확인.
-# 결과(스크린샷, 화면 구조, 로그, 확인 결과)는 $OUT 에 모은다.
+# Runs the helper app end to end on an emulator: start Shizuku, open via a fake Discord, approve Shizuku, allow all, verify results.
+# Results (screenshots, view hierarchy, logs, checks) are collected in $OUT.
 set -u
-APP=$1        # 도우미 앱 apk
-FAKE=$2       # 가짜 디스코드 apk
+APP=$1        # Helper app apk
+FAKE=$2       # Fake Discord apk
 SHIZUKU=$3    # Shizuku apk
 OUT=$4
-MGR=${5:-moe.shizuku.privileged.api}   # Shizuku 관리 앱 패키지 (Shevery: com.hamondev.shevery)
+MGR=${5:-moe.shizuku.privileged.api}   # Shizuku manager package (Shevery: com.hamondev.shevery)
 mkdir -p "$OUT"
 FAILS=0
 log() { echo "== $*" | tee -a "$OUT/steps.txt"; }
-check() { # 이름, 명령. 명령이 성공하면 PASS
+check() { # Name, command. PASS if the command succeeds
     if eval "$2" >> "$OUT/steps.txt" 2>&1; then echo "PASS $1" | tee -a "$OUT/result.txt"; else echo "FAIL $1" | tee -a "$OUT/result.txt"; FAILS=$((FAILS + 1)); fi
 }
 shot() { adb exec-out screencap -p > "$OUT/$1.png"; adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml "$OUT/$1.xml" > /dev/null 2>&1; }
-# 화면 구조에서 글자가 맞는 것을 찾아 누른다
+# Find and tap the element whose text matches in the view hierarchy
 tap() {
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
     adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1
@@ -38,7 +38,7 @@ PY
     log "tap '$1' at $xy"
     adb shell input tap $xy
 }
-# 목록을 내리며 글자를 찾는다
+# Scroll down the list looking for the text
 find_text() {
     for i in 1 2 3 4 5 6 7 8 9 10; do
         adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
@@ -49,12 +49,12 @@ find_text() {
     done
     return 1
 }
-# 맨 위로 올린 뒤 찾는다
+# Scroll to the top, then search
 find_text_top() {
     for i in 1 2 3 4 5 6 7 8 9 10; do adb shell input swipe $X $Y2 $X $Y1 200; done
     find_text "$1"
 }
-# 글자 다음에 오는 스위치가 켜져 있는지 (/tmp/ui.xml)
+# Whether the switch after the text is on (/tmp/ui.xml)
 switch_on() {
     python3 - "$1" <<'PY'
 import re, sys
@@ -67,7 +67,7 @@ PY
 granted() { adb shell dumpsys package com.discord | grep -E "$1: granted=true" > /dev/null; }
 
 adb logcat -c
-# 화면 크기에 맞춰 내리기 좌표
+# Scroll coordinates based on screen size
 read W H < <(adb shell wm size | tr -d '\r' | sed -n 's/.*: \([0-9]*\)x\([0-9]*\)/\1 \2/p' | tail -1)
 X=$((W / 2)); Y1=$((H * 8 / 10)); Y2=$((H * 3 / 10))
 echo "screen $W x $H" >> "$OUT/steps.txt"
@@ -149,7 +149,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do adb shell input swipe $X $Y2 $X $Y1 200; done
 
 log "turn camera off with its switch"
 find_text 'text="Camera"'
-# 카메라 줄의 스위치: 화면 구조에서 Camera 다음의 스위치
+# Camera row switch: the switch after Camera in the view hierarchy
 adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
 adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1
 XY=$(python3 - <<'PY'

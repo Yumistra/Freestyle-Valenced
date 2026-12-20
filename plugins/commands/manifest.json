@@ -3,12 +3,16 @@
 	"id": "yumistra.commands",
 	"name": "Commands",
 	"description": "/plugins, /eval and /debug, with a detailed option.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "SlashBoxIcon",
 	"version": "1.0.3",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

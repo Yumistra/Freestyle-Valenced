@@ -8,18 +8,18 @@ import org.json.JSONObject
 import kotlin.math.abs
 
 /**
- * 사진·동영상 보기에서 옆으로 넘긴 사진의 썸네일 자리 찾기.
+ * Finds thumbnail positions for photos swiped to in the photo/video viewer.
  *
- * 디스코드는 처음 누른 썸네일 자리만 넘겨준다. 채팅의 첨부 묶음(MessageAccessoriesView) 안에서 그 자리(창 좌표, dp)에
- * 있는 뷰를 찾고, 그 뷰가 든 사진 묶음(모자이크 RecyclerView)의 칸들을 순서대로 모은다.
- * 칸 순서 = 보기의 사진 순서라서, JS 가 처음 누른 칸을 기준으로 몇 번째인지 맞춰 쓴다.
+ * Discord only passes the position of the thumbnail first tapped. Inside the chat attachment group (MessageAccessoriesView) we find the view
+ * at that position (window coordinates, dp) and collect the cells of the photo group (mosaic RecyclerView) containing it, in order.
+ * Cell order = photo order in the viewer, so JS uses the first tapped cell as the reference index.
  */
 internal object MediaSiblings {
     private val loc = IntArray(2)
 
     private fun isAccessories(v: View) = v.javaClass.name.endsWith("MessageAccessoriesView")
 
-    /** 플러그인이 시작할 때 넣어 준다 */
+    /** Passed in when the plugin starts */
     @Volatile
     var recycler: Recycler? = null
 
@@ -35,13 +35,13 @@ internal object MediaSiblings {
 
     private fun adapterPosition(rv: View, child: View): Int = recycler?.adapterPosition(rv, child) ?: -1
 
-    /** x, y, w, h: 처음 누른 썸네일 (창 좌표, dp). 결과: {index, rects:[{x,y,w,h}]} 또는 null */
+    /** x, y, w, h: the first tapped thumbnail (window coordinates, dp). Result: {index, rects:[{x,y,w,h}]} or null */
     fun find(activity: Activity, x: Double, y: Double, w: Double, h: Double): JSONObject? {
         val decor = activity.window?.decorView ?: return null
         val d = activity.resources.displayMetrics.density
         if (!(w > 0 && h > 0)) return null
 
-        // 채팅 첨부 안에서 그 자리에 가장 잘 맞는 뷰 (보기 화면 자체의 그림은 안 본다)
+        // The view inside chat attachments that best matches that position (the viewer's own image isn't considered)
         var best: View? = null
         var bestScore = 12.0
         fun walk(v: View, inside: Boolean) {
@@ -50,7 +50,7 @@ internal object MediaSiblings {
             if (inAcc && v.width > 0 && v.height > 0) {
                 v.getLocationInWindow(loc)
                 val score = abs(loc[0] / d - x) + abs(loc[1] / d - y) + abs(v.width / d - w) + abs(v.height / d - h)
-                // 같으면 안쪽(나중에 보는) 뷰
+                // On ties, the inner (later visited) view
                 if (score <= bestScore) {
                     best = v
                     bestScore = score
@@ -64,7 +64,7 @@ internal object MediaSiblings {
         val hx = loc[0]
         val hy = loc[1]
 
-        // 사진 묶음: 첨부 묶음 아래에서 가장 가까운 RecyclerView
+        // Photo group: the nearest RecyclerView under the attachment group
         var item: View = hit
         var p = hit.parent as? View
         var group: ViewGroup? = null
@@ -91,7 +91,7 @@ internal object MediaSiblings {
             return JSONObject().put("index", 0).put("rects", rects)
         }
 
-        // 누른 뷰가 칸 안에서 차지하는 자리(여백)를 다른 칸에도 똑같이
+        // Apply the same inset the tapped view has within its cell to the other cells
         item.getLocationInWindow(loc)
         val il = hx - loc[0]
         val itop = hy - loc[1]

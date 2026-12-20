@@ -1,4 +1,4 @@
-//! 시험용: cli compress <w> <h> <target> <raw rgba> <out> / cli faststart <mp4>
+//! For testing: cli compress <w> <h> <target> <raw rgba> <out> / cli faststart <mp4>
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a[1] == "faststart" {

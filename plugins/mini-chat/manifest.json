@@ -3,12 +3,16 @@
 	"id": "yumistra.mini-chat",
 	"name": "Mini Chat",
 	"description": "Open channels in floating or split windows inside Discord, and watch several at once.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "ChatIcon",
 	"version": "1.0.2",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

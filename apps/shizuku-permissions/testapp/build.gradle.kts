@@ -3,8 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// 테스트용 가짜 디스코드: 패키지 com.discord, 화면 com.discord.main.MainActivity.
-// 켜지면 플러그인처럼 freestyleperms://open 을 연다
+// Fake Discord for testing: package com.discord, activity com.discord.main.MainActivity.
+// When launched it opens freestyleperms://open like the plugin does
 android {
     namespace = "com.discord"
     compileSdk = 35

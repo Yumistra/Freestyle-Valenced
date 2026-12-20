@@ -16,10 +16,10 @@ import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /**
- * 수정 기록 줄 뒤에 핑처럼 배경을 깐다.
- * 메시지 글은 메시지 안의 작은 목록(MessageAccessoriesView) 안에 있으므로,
- * 가장 바깥 목록(채팅 목록) 바로 아래 뷰 = 메시지 한 줄 전체의 배경으로 그린다.
- * 디스코드 핑 표시처럼 줄 왼쪽 끝~오른쪽 끝, 맨 왼쪽에 막대(message_gutter_width).
+ * Lays a mention-style background behind edit history lines.
+ * Message text lives in a small list inside the message (MessageAccessoriesView),
+ * so the background is drawn on the view right below the outermost list (the chat list) = the whole message row.
+ * Like Discord's mention highlight: from the row's left edge to its right edge, with a bar at the far left (message_gutter_width).
  */
 internal object RowBackground {
     @Volatile
@@ -28,16 +28,16 @@ internal object RowBackground {
     private val listening = WeakHashMap<View, Boolean>()
     private val waiting = WeakHashMap<View, Boolean>()
 
-    /** 우리가 일부러 배경을 되돌리는 중 */
+    /** We're deliberately restoring the background */
     @Volatile
     var removing = false
 
-    /** 우리 배경을 깐 줄의 글자 (다른 메시지로 다시 쓰일 때 배경을 치우려고) */
+    /** Text views of rows that got our background (to remove it when reused for another message) */
     private val owners = WeakHashMap<TextView, Boolean>()
 
     /**
-     * incoming: 곧 들어갈 글 (글을 넣기 직전에 불리므로 tv.text 는 아직 예전 글이다).
-     * 대부분의 메시지는 수정 기록도 없고 우리 배경도 없다: 그런 줄은 할 일을 만들지 않는다
+     * incoming: the text about to be set (called right before setting it, so tv.text is still the old text).
+     * Most messages have neither edit history nor our background: those rows create no work
      */
     fun update(view: View?, incoming: CharSequence? = null) {
         val tv = view as? TextView ?: return
@@ -59,7 +59,7 @@ internal object RowBackground {
         val row = rowOf(tv)
         if (row == null) {
             if (has) {
-                // 아직 목록에 안 붙었다 (채널을 열거나 메시지로 바로 갈 때). 붙는 순간 다시 한다
+                // Not attached to the list yet (when opening a channel or jumping to a message). Redo at the moment it attaches
                 if (waiting[tv] == null) {
                     waiting[tv] = true
                     tv.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -104,7 +104,7 @@ internal object RowBackground {
         }
     }
 
-    /** 가장 바깥 목록(RecyclerView) 바로 아래 뷰 = 채팅의 메시지 한 줄 */
+    /** The view right below the outermost list (RecyclerView) = one message row in chat */
     fun rowOf(v: View): View? {
         val c = listClass
         var child: View = v
@@ -133,7 +133,7 @@ internal object RowBackground {
 }
 
 internal class HistoryDrawable(prev: Drawable?, var owner: WeakReference<TextView>, row: View) : Drawable(), Drawable.Callback {
-    /** 원래(또는 디스코드가 나중에 넣은) 배경. 그 위에 그린다 */
+    /** The original background (or one Discord set later). We draw on top of it */
     var prev: Drawable? = null
         set(v) {
             field?.callback = null
@@ -146,7 +146,7 @@ internal class HistoryDrawable(prev: Drawable?, var owner: WeakReference<TextVie
         this.prev = prev
     }
 
-    // 원래 배경이 움직이면(반짝임 등) 같이 다시 그린다
+    // Redraw along with the original background when it animates (highlight flash etc.)
     override fun invalidateDrawable(who: Drawable) = invalidateSelf()
     override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) = scheduleSelf(what, `when`)
     override fun unscheduleDrawable(who: Drawable, what: Runnable) = unscheduleSelf(what)
@@ -169,7 +169,7 @@ internal class HistoryDrawable(prev: Drawable?, var owner: WeakReference<TextVie
         val s = t.getSpanStart(mark)
         val e = t.getSpanEnd(mark)
         if (s < 0 || e <= s) return
-        // 글 칸이 줄 안에서 어디 있는지
+        // Where the text view sits within the row
         var y = 0f
         var v: View = tv
         var n = 0
@@ -180,7 +180,7 @@ internal class HistoryDrawable(prev: Drawable?, var owner: WeakReference<TextVie
         }
         y += tv.totalPaddingTop - tv.scrollY
         val firstLine = layout.getLineForOffset(s)
-        // 수정 기록이 글 맨 위부터면 그 위(아바타·이름 줄 포함)도 핑처럼 줄 맨 위부터 채운다
+        // If the edit history starts at the top of the text, also fill above it (avatar/name line included) from the top of the row, like a mention
         val top = if (firstLine == 0) bounds.top.toFloat() else y + layout.getLineTop(firstLine)
         val bottom = y + layout.getLineBottom(layout.getLineForOffset(Math.max(s, e - 1)))
         if (gutter < 0) {
@@ -207,8 +207,8 @@ internal class HistoryDrawable(prev: Drawable?, var owner: WeakReference<TextVie
 }
 
 /**
- * View.setBackgroundDrawable 앞: 우리 배경이 깔린 줄에 디스코드가 다른 배경을 넣으면(메시지로 바로 갈 때 반짝임 등)
- * 우리 걸 치우지 않고 그 배경을 우리 안에 넣어 같이 그린다 (깜빡이지 않게)
+ * Before View.setBackgroundDrawable: when Discord sets another background on a row with ours (e.g. the flash when jumping to a message),
+ * don't remove ours; put that background inside ours and draw both (so it doesn't flicker)
  */
 internal object OnSetBackground : de.robv.android.xposed.XC_MethodHook() {
     override fun beforeHookedMethod(param: MethodHookParam) {

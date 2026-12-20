@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
-# Intelligent Compression 의 사진 압축과 MP4 FastStart (안드로이드 .so, Kotlin 에서 JNI 로 부른다)
+# Image compression and MP4 FastStart for Intelligent Compression (Android .so, called from Kotlin via JNI)
 [lib]
 crate-type = ["cdylib", "rlib"]
 

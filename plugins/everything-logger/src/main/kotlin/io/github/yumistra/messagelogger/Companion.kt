@@ -7,11 +7,11 @@ import android.os.Build
 import org.json.JSONObject
 
 /**
- * 알림 앱(Discord Watch) 다루기. 앱은 화면이 없어서, 투명한 Activity 를 열어 명령을 보낸다
- * (디스코드가 앱을 볼 수 없어도 Activity 는 열 수 있다). 앱은 상태를 방송으로 돌려준다 (CompanionReceiver).
- *  companion(cmd, json): cmd = status | setup | deliver | clearToken | battery | uninstall | appInfo(앱 정보 화면, 여기서 연다), json = {"token","enabled","notify"} 중 보낼 것만
- *  돌려주는 값: "ok" | "missing"(앱 없음) | "error: ..."
- *  companionStatus(): 앱이 마지막으로 보낸 상태 JSON (없으면 "")
+ * Controls the companion app (Discord Watch). The app has no UI, so commands are sent by opening a transparent Activity
+ * (an Activity can be opened even when Discord can't see the app). The app replies with its status via broadcast (CompanionReceiver).
+ *  companion(cmd, json): cmd = status | setup | deliver | clearToken | battery | uninstall | appInfo (app info screen, opened here), json = only the ones to send of {"token","enabled","notify"}
+ *  Returns: "ok" | "missing" (app not installed) | "error: ..."
+ *  companionStatus(): the status JSON the app last sent ("" if none)
  */
 internal object Companion {
     const val ACTIVITY = "io.github.yumistra.discordwatch.ControlActivity"
@@ -24,23 +24,23 @@ internal object Companion {
     fun send(args: List<Any?>): Any? {
         val ctx = Tray.context ?: return "error: no context"
         val cmd = args.getOrNull(0)?.toString() ?: "status"
-        // 디스코드가 화면 뒤로 가면 받기를 멈춘다.
-        // 안드로이드는 화면 뒤에서 얼어 있는(frozen) 앱에 방송을 못 보내면 그 앱을 강제로 끈다
-        // ("Can't deliver broadcast"). 앱이 몇 초마다 보내는 기록, 상태 때문에 디스코드가 꺼졌다
+        // Stop receiving when Discord goes to the background.
+        // Android force-kills a frozen background app if it can't deliver a broadcast to it
+        // ("Can't deliver broadcast"). Records and status the app sends every few seconds were crashing Discord
         if (cmd == "mute") {
             Extras.unregister(ctx)
             return "ok"
         }
         if (cmd == "listen") {
             Extras.register(ctx)
-            // 그동안 쌓인 기록을 보내 달라고 한다 (1.1.5 부터. 화면을 띄우지 않는 방송)
+            // Ask for the records accumulated meanwhile (since 1.1.5; a broadcast that doesn't open any UI)
             try {
                 ctx.sendBroadcast(Intent(DELIVER).setPackage(Extras.COMPANION_PACKAGE))
             } catch (_: Throwable) {
             }
             return "ok"
         }
-        // 앱 정보 화면 (예전 앱을 지울 때: 디스코드가 직접 지우기 창을 열 권한은 없다)
+        // App info screen (for uninstalling the old app: Discord has no permission to open the uninstall dialog itself)
         if (cmd == "appInfo") {
             return try {
                 ctx.startActivity(
@@ -68,7 +68,7 @@ internal object Companion {
             }
         }
         return try {
-            // 앱이 연 쪽이 이 디스코드인지 확인할 수 있게 (안드로이드 14 부터)
+            // So the app can verify the opener is this Discord (Android 14+)
             if (Build.VERSION.SDK_INT >= 34) ctx.startActivity(i, ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle())
             else ctx.startActivity(i)
             "ok"
@@ -80,7 +80,7 @@ internal object Companion {
     }
 }
 
-/** 앱이 깔려 있는지 (디스코드가 볼 수 없으면 false 가 나올 수 있다) */
+/** Whether the app is installed (may be false if Discord can't see it) */
 private fun installed(ctx: android.content.Context): Boolean = try {
     ctx.packageManager.getPackageInfo(Extras.COMPANION_PACKAGE, 0)
     true

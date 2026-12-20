@@ -3,12 +3,16 @@
 	"id": "yumistra.custom-welcome",
 	"name": "Custom Welcome",
 	"description": "Your own message or sticker for Wave buttons.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "HandRequestSpeakIcon",
 	"version": "1.0.3",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

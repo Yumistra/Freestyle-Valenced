@@ -13,5 +13,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = "ShizukuPermissions"
 include(":app")
-// 테스트용 가짜 디스코드 (CI 에뮬레이터 테스트에서만 빌드)
+// Fake Discord for testing (built only in the CI emulator test)
 include(":testapp")

@@ -5,9 +5,9 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * "No animations": 폰의 "애니메이션 제거"를 디스코드 안에서만 켠 것처럼 한다.
- *  - 네이티브는 메시지 효과, 밀림, 튕기기만 끈다 (BetterAnimationsPlugin.loadConfig)
- * JS 설정의 storage.json "noAnimations" 를 읽는다.
+ * "No animations": acts as if the phone's "Remove animations" were on, only inside Discord.
+ *  - Native code only turns off message effects, shifting and bounce (BetterAnimationsPlugin.loadConfig)
+ * Reads "noAnimations" from the JS settings in storage.json.
  */
 internal object NoAnim {
     @Volatile
@@ -21,15 +21,15 @@ internal object NoAnim {
         false
     }
 
-    // 안드로이드 전체 애니메이터 배율(ValueAnimator durationScale)은 건드리지 않는다.
-    // 0 으로 두면 화면 뒤로 가기(예측 뒤로 가기 포함)가 끝나지 않아 회색 빈 화면이 남는 일이 있었다.
+    // The global Android animator scale (ValueAnimator durationScale) is left alone.
+    // Setting it to 0 sometimes kept back navigation (including predictive back) from finishing, leaving a blank gray screen.
     fun set(value: Boolean) {
         on = value
     }
 
     /**
-     * 화면 전환(View 애니메이션)을 0 으로 줄이던 훅은 뺐다. 프래그먼트 전환이 끝나지 않아
-     * 뒤로 가면 회색 빈 화면이 남는 일이 있었다. 화면 전환은 JS 쪽 "동작 줄이기"로 줄인다.
+     * The hook that shrank screen transitions (View animations) to 0 was removed. Fragment transitions sometimes didn't finish,
+     * leaving a blank gray screen after going back. Screen transitions are reduced via "reduce motion" on the JS side instead.
      */
     @Suppress("UNUSED_PARAMETER")
     fun hook(): List<XC_MethodHook.Unhook> = emptyList()

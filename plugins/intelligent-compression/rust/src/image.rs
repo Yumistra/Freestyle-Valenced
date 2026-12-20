@@ -4,10 +4,10 @@ use std::thread;
 pub const MIN_QUALITY: i32 = 35;
 pub const MAX_QUALITY: i32 = 100;
 pub const MIN_SIDE: u32 = 160;
-/// 동시에 시험하는 화질 개수 (메모리 때문에 4개까지)
+/// Number of quality levels tried in parallel (up to 4 because of memory)
 const LANES: usize = 4;
 
-/// RGBA 픽셀 (안드로이드 Bitmap 처럼 알파가 곱해진 premultiplied)
+/// RGBA pixels (premultiplied alpha, like Android Bitmap)
 pub struct Img<'a> {
     pub w: u32,
     pub h: u32,
@@ -19,7 +19,7 @@ pub enum Outcome {
     TooBig,
 }
 
-/// 정말 투명한 픽셀이 있는지 (두 줄에 한 줄씩 본다)
+/// Whether there are truly transparent pixels (checks every other row)
 pub fn transparent(img: &Img) -> bool {
     let row = img.w as usize * 4;
     img.px.chunks(row).step_by(2).any(|r| r.chunks_exact(4).any(|p| p[3] != 255))
@@ -29,7 +29,7 @@ fn jpeg(img: &Img, q: i32) -> Vec<u8> {
     let mut c = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_EXT_RGBA);
     c.set_size(img.w as usize, img.h as usize);
     c.set_quality(q as f32);
-    // 가장 좋은 progressive 순서 찾기는 끈다 (두 배 빠르고 화질 차이는 0.03dB 정도)
+    // Searching for the optimal progressive scan order is disabled (twice as fast, about 0.03 dB quality difference)
     c.set_optimize_scans(false);
     let mut s = c.start_compress(Vec::with_capacity(img.px.len() / 8)).expect("jpeg start");
     s.write_scanlines(&img.px).expect("jpeg write");
@@ -37,7 +37,7 @@ fn jpeg(img: &Img, q: i32) -> Vec<u8> {
 }
 
 fn webp(img: &Img, q: i32) -> Vec<u8> {
-    // WebP 는 알파가 곱해지지 않은 값을 받는다
+    // WebP takes non-premultiplied values
     let mut px = img.px.to_vec();
     for p in px.chunks_exact_mut(4) {
         let a = p[3] as u32;
@@ -63,7 +63,7 @@ pub fn encode(img: &Img, q: i32, as_webp: bool) -> Vec<u8> {
     if as_webp { webp(img, q) } else { jpeg(img, q) }
 }
 
-/// 여러 화질을 동시에 인코딩한다
+/// Encodes several quality levels in parallel
 fn many(img: &Img, qs: &[i32], as_webp: bool) -> Vec<(i32, u64, Vec<u8>)> {
     thread::scope(|s| {
         let hs: Vec<_> = qs.iter().map(|&q| s.spawn(move || { let b = encode(img, q, as_webp); (q, b.len() as u64, b) })).collect();
@@ -71,29 +71,29 @@ fn many(img: &Img, qs: &[i32], as_webp: bool) -> Vec<(i32, u64, Vec<u8>)> {
     })
 }
 
-/// 메모리에 맞춰 동시에 돌릴 개수 (인코더 하나가 픽셀당 6~7바이트 쓴다, 합쳐 200MB 안쪽)
+/// How many to run in parallel given memory (one encoder uses 6–7 bytes per pixel, keep the total under 200 MB)
 pub fn lanes(img: &Img) -> usize {
     let per = (img.w as u64 * img.h as u64 * 7).max(1);
     let cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
     ((200u64 << 20) / per).clamp(1, LANES as u64).min(cores as u64) as usize
 }
 
-/// lo(들어감)와 hi(넘침) 사이에서 target 크기가 될 화질을 예측 (크기의 로그를 직선으로 잇는다)
+/// Predicts the quality that hits the target size between lo (fits) and hi (too big) (linear interpolation on log size)
 fn predict(lo: (i32, u64), hi: (i32, u64), target: u64) -> f64 {
     let (l, h, t) = ((lo.1.max(1) as f64).ln(), (hi.1.max(1) as f64).ln(), (target as f64).ln());
     if h <= l { return lo.0 as f64; }
     lo.0 as f64 + (hi.0 - lo.0) as f64 * ((t - l) / (h - l)).clamp(0.0, 1.0)
 }
 
-/// 이 크기에서 target 이하 중 가장 높은 화질. 가장 낮은 화질로도 넘으면 Err(그 크기)
+/// Highest quality at or under target at this size. Err(that size) if even the lowest quality is too big
 pub fn best(img: &Img, target: u64, as_webp: bool) -> Result<(i32, Vec<u8>), u64> {
     let n = lanes(img);
     let top = MAX_QUALITY - 3;
-    // 첫 판: 맨 위(97)와 맨 아래(35)부터. 여유가 있으면 그 사이도 같이
+    // First round: start from the top (97) and bottom (35). If there's capacity, also try values in between
     let mut round: Vec<i32> = vec![top, MIN_QUALITY, 75, 55];
     round.truncate(n.max(2));
-    let mut lo: Option<(i32, u64, Vec<u8>)> = None; // 들어간 것 중 가장 높은 화질
-    let mut hi: Option<(i32, u64)> = None; // 넘친 것 중 가장 낮은 화질
+    let mut lo: Option<(i32, u64, Vec<u8>)> = None; // Highest quality that fit
+    let mut hi: Option<(i32, u64)> = None; // Lowest quality that was too big
     loop {
         let mut chunk_start = 0;
         while chunk_start < round.len() {
@@ -109,11 +109,11 @@ pub fn best(img: &Img, target: u64, as_webp: bool) -> Result<(i32, Vec<u8>), u64
         }
         let (lq, lsize) = match &lo {
             Some(l) => (l.0, l.1),
-            None => return Err(hi.map(|h| h.1).unwrap_or(u64::MAX)), // 35 도 넘침
+            None => return Err(hi.map(|h| h.1).unwrap_or(u64::MAX)), // Even 35 is too big
         };
         let (hq, hsize) = match hi {
             None => {
-                // 97 까지 들어감 → 100 도 본다
+                // Everything up to 97 fits → try 100 too
                 let full = encode(img, MAX_QUALITY, as_webp);
                 if full.len() as u64 <= target { return Ok((MAX_QUALITY, full)); }
                 return Ok((lq, lo.unwrap().2));
@@ -121,7 +121,7 @@ pub fn best(img: &Img, target: u64, as_webp: bool) -> Result<(i32, Vec<u8>), u64
             Some(h) => h,
         };
         if hq - lq <= 1 { return Ok((lq, lo.unwrap().2)); }
-        // 다음 판: 예측한 화질 근처 n 개 (사이가 좁으면 전부)
+        // Next round: n values around the predicted quality (all of them if the range is narrow)
         let gap: Vec<i32> = ((lq + 1)..hq).collect();
         round = if gap.len() <= n {
             gap
@@ -136,13 +136,13 @@ pub fn best(img: &Img, target: u64, as_webp: bool) -> Result<(i32, Vec<u8>), u64
 pub fn resize(img: &Img, w: u32, h: u32) -> Img<'static> {
     let src = fr::images::ImageRef::new(img.w, img.h, &img.px, fr::PixelType::U8x4).expect("src");
     let mut dst = fr::images::Image::new(w, h, fr::PixelType::U8x4);
-    // 이미 알파가 곱해진 값이라 다시 곱하지 않는다
+    // Already premultiplied, so don't multiply again
     let opts = fr::ResizeOptions::new().resize_alg(fr::ResizeAlg::Convolution(fr::FilterType::Lanczos3)).use_alpha(false);
     fr::Resizer::new().resize(&src, &mut dst, &opts).expect("resize");
     Img { w, h, px: dst.into_vec().into() }
 }
 
-/// 목표 크기 이하로. 가장 낮은 화질로도 넘으면 넘친 만큼 크기를 줄여 다시 (긴 변 160px 까지)
+/// Fit under the target size. If even the lowest quality is too big, shrink by the overflow and retry (down to 160 px on the long side)
 pub fn compress(img: Img, target: u64) -> Outcome {
     let mut img = img;
     let as_webp = transparent(&img);

@@ -19,9 +19,9 @@ import kotlin.math.exp
 import kotlin.random.Random
 
 /**
- * Cask 3 (iOS 목록 스크롤 애니메이션) 효과를 안드로이드 뷰로 옮긴 것.
- * 원본: https://github.com/ryannair05/Cask-3 의 Cask.swift
- * 효과 이름은 설정에서 "cask.<이름>" 으로 온다.
+ * Cask 3 (iOS list scroll animations) effects ported to Android views.
+ * Original: Cask.swift in https://github.com/ryannair05/Cask-3
+ * Effect names arrive from settings as "cask.<name>".
  */
 internal object Cask {
     val STYLES = setOf(
@@ -34,7 +34,7 @@ internal object Cask {
 
     private val savedForeground = WeakHashMap<View, Drawable?>()
 
-    /** UIView 스프링(감쇠비 0.5 / 0) 흉내. t=1 에서 1 로 끝난다 */
+    /** Imitates a UIView spring (damping 0.5 / 0). Ends at 1 when t=1 */
     private fun spring(decay: Double, freq: Double) = TimeInterpolator { t ->
         if (t >= 1f) 1f else (1.0 - exp(-decay * t) * cos(freq * t)).toFloat()
     }
@@ -53,8 +53,8 @@ internal object Cask {
     private fun even(n: Int) = FloatArray(n) { it / (n - 1).toFloat() }
 
     /**
-     * 효과를 시작한다. 처음 모습은 바로 적용해서(그리기 전에) 깜빡이지 않게 한다.
-     * 돌려준 Animator 는 끝나면 [onEnd] 를 부른다 (영구 컬러는 끝나지 않는다).
+     * Starts an effect. The initial look is applied immediately (before drawing) so it doesn't flicker.
+     * The returned Animator calls [onEnd] when finished (the permanent color effect never finishes).
      */
     fun start(view: View, style: String, duration: Long, delay: Long, onEnd: () -> Unit): Animator {
         val d = view.resources.displayMetrics.density
@@ -95,7 +95,7 @@ internal object Cask {
                 update = { p -> view.rotationY = 180f * (1f - p) }
             }
             "rotate" -> {
-                // 원본은 360 라디안(= 약 106°)에서 돌아온다
+                // The original springs back from 360 radians (≈ 106°)
                 view.rotation = 106f
                 update = { p -> view.rotation = 106f * (1f - p) }
             }
@@ -138,7 +138,7 @@ internal object Cask {
                 update = { p -> view.rotation = keyframes(v, t, p) }
             }
             "color", "permanentColor" -> {
-                // 줄 배경 대신 그 위에 무작위 색을 덮었다가 걷어 낸다
+                // Instead of the row background, cover it with a random color and then lift it
                 val overlay = ColorDrawable(Color.rgb(Random.nextInt(256), Random.nextInt(256), Random.nextInt(256)))
                 if (!savedForeground.containsKey(view)) savedForeground[view] = view.foreground
                 view.foreground = overlay
@@ -166,13 +166,13 @@ internal object Cask {
         return a
     }
 
-    /** 덮어 둔 색을 걷어 낸다 (나머지 모습은 줄 쪽 clear 가 되돌린다) */
+    /** Lifts the covering color (the row's clear restores the rest of the look) */
     fun clear(view: View) {
         if (savedForeground.containsKey(view)) view.foreground = savedForeground.remove(view)
     }
 }
 
-// ── 채팅 말고 다른 네이티브 목록 (DM 목록, 이모지 등) ─────────────────────
+// ── Native lists other than chat (DM list, emoji etc.) ─────────────────────
 
 internal class ListsConfig(val style: String?, val duration: Long, val always: Boolean)
 

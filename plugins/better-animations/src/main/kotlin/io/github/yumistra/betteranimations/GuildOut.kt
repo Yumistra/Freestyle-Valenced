@@ -23,16 +23,16 @@ import org.json.JSONObject
 import kotlin.coroutines.resume
 
 /**
- * 서버 바꾸기: 옛 채널 목록이 나가는 효과.
+ * Server switch: exit effect for the old channel list.
  *
- * JS 가 서버를 바꾸는 액션을 보내기 직전에 부른다. 지금 화면에 보이는 목록(JS 가 nativeID 를 붙인 Animated.View)을
- * 그대로 그려 찍고(안 되면 PixelCopy), 그 그림을 부모 뷰의 오버레이에 덮는다.
- * JS 가 새 목록을 그리는 건 그보다 늦으므로 새 목록은 그림 밑에서 나타나고, 그림은 나가는 효과로 움직이며 사라진다.
+ * Called by JS right before it sends the server switch action. Draws a snapshot of the list currently on screen (the Animated.View JS tagged with a nativeID)
+ * (PixelCopy if that fails) and covers the parent view's overlay with it.
+ * JS draws the new list later than that, so the new list appears beneath the snapshot while the snapshot moves away with the exit effect.
  */
 internal object GuildOut {
     private val main = Handler(Looper.getMainLooper())
 
-    /** RN 이 nativeID 를 넣어 두는 태그 키 */
+    /** Tag key where RN stores the nativeID */
     private var tagKey = 0
 
     private fun find(v: View, ids: List<String>): View? {
@@ -53,7 +53,7 @@ internal object GuildOut {
         return best
     }
 
-    /** 메인 스레드에서 부른다 */
+    /** Called on the main thread */
     suspend fun play(activity: Activity, o: JSONObject): String {
         if (tagKey == 0) tagKey = activity.resources.getIdentifier("view_tag_native_id", "id", activity.packageName)
         if (tagKey == 0) return "notag"
@@ -73,8 +73,8 @@ internal object GuildOut {
         } catch (e: Throwable) {
             return "nomem"
         }
-        // 먼저 그 자리에서 바로 그려 본다 (새 목록이 그려지기 전에 확실히 옛 모습).
-        // 하드웨어 비트맵 이미지가 있으면 소프트웨어로 못 그리므로 화면을 복사한다 (한두 프레임 늦을 수 있음)
+        // First try drawing it right there (guaranteed to be the old look before the new list renders).
+        // Hardware bitmaps can't be drawn in software, so copy the screen instead (may be a frame or two late)
         var ok = try {
             val c = Canvas(bitmap)
             c.translate((loc[0] - src.left).toFloat(), (loc[1] - src.top).toFloat())
@@ -106,7 +106,7 @@ internal object GuildOut {
             ok = true
         }
 
-        // 부모 좌표에서 뷰 자리 (화면 밖으로 잘린 만큼 옮김)
+        // The view's position in parent coordinates (shifted by however much is clipped off screen)
         val left = view.left + (src.left - loc[0])
         val top = view.top + (src.top - loc[1])
         val density = activity.resources.displayMetrics.density
@@ -139,7 +139,7 @@ internal object GuildOut {
             if (it.animatedFraction >= 1f) cleanup()
         }
         anim.start()
-        // 다 끝나기 전에 그 자리(부모)가 사라지면 같이 치운다 (옛 목록만 빠지는 건 괜찮음)
+        // If that spot (the parent) disappears before finishing, clear it too (only the old list dropping out is fine)
         parent.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {}
             override fun onViewDetachedFromWindow(v: View) {
@@ -151,7 +151,7 @@ internal object GuildOut {
         return "ok"
     }
 
-    /** 찍은 그림: 자기 자리 안에서만 나가는 효과로 움직인다 */
+    /** The snapshot: moves with the exit effect only within its own bounds */
     private class Shot(val bitmap: Bitmap, val pose: Pose, val pivot: Pair<Float, Float>) : Drawable() {
         var t = 0f
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)

@@ -21,36 +21,36 @@ import java.util.WeakHashMap
 import kotlin.math.abs
 
 /**
- * Reaction+ (예전 이름 Reaction Words) 의 네이티브 부분: 반응 줄 끝의 "반응 추가" 버튼에 꾹 누르기를 붙인다.
+ * Native part of Reaction+ (formerly Reaction Words): adds a long press to the "Add reaction" button at the end of the reaction row.
  *
- * 디스코드는 이 버튼에 누르기만 있고 꾹 누르기가 없어서 JS 로는 알 수 없다.
- * 디스코드의 터치 처리(스크롤과 겹치지 않게 하는 리스너)에 기대지 않으려고, 버튼으로 들어오는 터치
- * (ViewGroup.dispatchTouchEvent)를 직접 보고 꾹 누르기를 알아낸다. 알아내면
- *  - 진동, "반응 추가 버튼이다" 표시
- *  - 반응 줄(ShortcutsFlexbox.setReactions)이 받은 "반응 꾹 누르기" 함수를 첫 번째 반응으로 불러 디스코드가 JS 에 메시지를 알리게 한다
- *  - 손을 뗄 때의 누르기(이모지 창 열기)는 막는다
- * JS 는 takeAddLongPress 로 표시를 확인해 반응 목록 대신 달린 이모지 전부로 반응한다.
+ * Discord only has a tap on this button, no long press, so JS can't know about it.
+ * To avoid depending on Discord's touch handling (listeners that keep it from clashing with scrolling), we watch the touches
+ * going into the button (ViewGroup.dispatchTouchEvent) directly and detect the long press. When detected:
+ *  - vibrate and set an "it was the add reaction button" flag
+ *  - call the "reaction long press" function the reaction row (ShortcutsFlexbox.setReactions) received, with the first reaction, so Discord tells JS the message
+ *  - block the tap on release (which would open the emoji picker)
+ * JS checks the flag via takeAddLongPress and reacts with every emoji on the message instead of showing the reaction list.
  */
 
 private const val FLEXBOX = "com.discord.reactions.ShortcutsFlexbox"
 private const val ADD_VIEW = "com.discord.reactions.AddReactionView"
 private const val REACTION_VIEW = "com.discord.reactions.ReactionView"
-/** 반응 추가 버튼과 Aa 버튼 크기 (반응 칸 높이에 대한 비율, 정사각형) */
+/** Size of the add reaction button and the Aa button (fraction of the reaction cell height, square) */
 private const val SIZE_RATIO = 0.86f
 /**
- * 표시가 살아 있는 시간 (진동부터, ms). 흉내 낸 꾹 누르기(꾹 누르기 시간 + 150ms 뒤 취소)에서 오는 신호를 잡을 만큼.
- * 그 뒤에 사용자가 누르는 반응은 평소대로 된다. 설정에서 바꾼다 (setIgnoreMs)
+ * How long the flag stays alive (from the vibration, ms). Long enough to catch the signal from the simulated long press (long press time + cancel after 150 ms).
+ * Reactions the user taps after that work as usual. Changed in settings (setIgnoreMs)
  */
 @Volatile private var ignoreMs = 1000L
 private fun pendingTtl() = ignoreMs
 
 private class Row(val first: Any, val longPress: Any)
 
-/** 원래 배경을 왼쪽 정사각형과 오른쪽 정사각형에 한 번씩 그린다 (반응 추가 + Aa 두 버튼처럼 보이게) */
+/** Draws the original background once in a left square and once in a right square (so it looks like two buttons: add reaction + Aa) */
 private class Twin(val orig: android.graphics.drawable.Drawable, val gap: Int) : android.graphics.drawable.Drawable() {
     override fun draw(canvas: android.graphics.Canvas) {
         val b = bounds
-        // 폭이 두 칸만큼 안 되면(크기가 아직 안 맞음) 원래 배경을 그대로 그린다 (부서져 보이지 않게)
+        // If the width isn't two cells yet (size not settled), draw the original background as is (so it doesn't look broken)
         if (b.width() < b.height() * 2 + gap - 2) {
             orig.bounds = b
             orig.draw(canvas)
@@ -94,19 +94,19 @@ val reactionWordsPlugin = plugin {
         val cl = classLoader
         val rows = WeakHashMap<View, Row>()
         var pendingAt = 0L
-        /** 꾹 누를 때마다 1씩 오르는 번호 (JS 가 같은 꾹 누르기를 두 번 처리하지 않게) */
+        /** Counter incremented on every long press (so JS doesn't handle the same long press twice) */
         var pendingSeq = 0
-        /** 무엇을 할지: all (전부 반응), word (단어로 반응 창) */
+        /** What to do: all (react with everything), word (word reaction dialog) */
         var pendingKind = "all"
         var press: Press? = null
-        // 상태 (설정 화면에 보여 준다)
+        // Status (shown in the settings screen)
         var rowHook = false
         var touchHook = false
         var rowsSeen = 0
         var touches = 0
         var fires = 0
         var lastError = ""
-        /** 최근 일 (로그 복사용) */
+        /** Recent events (for copying the log) */
         val nlog = java.util.ArrayDeque<String>()
         fun note(msg: String) {
             val t = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
@@ -116,7 +116,7 @@ val reactionWordsPlugin = plugin {
             }
         }
 
-        // ── 자세한 로그: 버튼마다 일어난 일을 따로 쌓는다 (설정의 Copy log 로 복사) ──
+        // ── Detailed log: events kept separately per button (copied via Copy log in settings) ──
         val t0 = SystemClock.uptimeMillis()
         val seenButtons = WeakHashMap<View, Boolean>()
         val traces = WeakHashMap<View, ArrayList<String>>()
@@ -127,7 +127,7 @@ val reactionWordsPlugin = plugin {
             val q = traces.getOrPut(v) { ArrayList() }
             val ms = SystemClock.uptimeMillis() - t0
             synchronized(q) {
-                // 같은 일이 이어지면 횟수만 늘린다
+                // If the same event repeats, only bump the count
                 val last = q.lastOrNull()
                 if (last != null) {
                     val body = last.substringAfter(' ').replace(repRe, "")
@@ -138,7 +138,7 @@ val reactionWordsPlugin = plugin {
                     }
                 }
                 q.add("+$ms $msg")
-                // 처음 12줄(처음 붙을 때)은 남기고 중간을 버린다
+                // Keep the first 12 lines (from the first attach) and drop the middle
                 while (q.size > 90) q.removeAt(12)
             }
         }
@@ -192,7 +192,7 @@ val reactionWordsPlugin = plugin {
             null
         }
 
-        /** 버튼이 들어 있는 반응 줄 */
+        /** The reaction row containing the button */
         fun rowOf(v: View): Row? {
             var p: Any? = v.parent
             while (p is View) {
@@ -208,7 +208,7 @@ val reactionWordsPlugin = plugin {
             null
         }
 
-        /** 버튼 근처(같은 줄)에서 보이는 첫 반응. 이름이 바뀐 버전도 있어서, 못 찾으면 꾹 누를 수 있는 옆 칸을 쓴다 */
+        /** The first visible reaction near the button (same row). Some versions renamed it, so if not found, use a neighboring long-pressable cell */
         var seenNear = ""
         fun firstReactionNear(v: View): View? {
             var p: Any? = v.parent
@@ -233,7 +233,7 @@ val reactionWordsPlugin = plugin {
             return null
         }
 
-        /** 버튼과 같은 줄의 첫 칸 (첫 반응). 버튼이 한 겹 감싸져 있을 수 있어서 위로 몇 단계 올라가며 찾는다 */
+        /** The first cell in the button's row (the first reaction). The button may be wrapped, so walk up a few levels to search */
         fun firstSibling(v: View): View? {
             var self: View = v
             var p: Any? = v.parent
@@ -241,7 +241,7 @@ val reactionWordsPlugin = plugin {
             while (p is android.view.ViewGroup && depth < 3) {
                 for (i in 0 until p.childCount) {
                     val c = p.getChildAt(i)
-                    // 반응 칸만 (가는 구분선 같은 건 빼고): 어느 정도 높고, 옆으로 넓은 칸
+                    // Reaction cells only (excluding things like thin dividers): reasonably tall, wide cells
                     val minH = 16 * c.resources.displayMetrics.density
                     if (c !== self && c.visibility == View.VISIBLE && c.width > 0 && c.height >= minH && c.width >= c.height * 0.8f && addViewClass?.isInstance(c) != true) return c
                 }
@@ -252,7 +252,7 @@ val reactionWordsPlugin = plugin {
             return null
         }
 
-        /** 칸 가운데를 꾹 누르고 있다가 취소한다 (손 떼기가 아니라 취소라 누르기는 안 된다) */
+        /** Presses and holds the center of the cell, then cancels (a cancel rather than a release, so no tap happens) */
         fun simulateLongPress(target: View) {
             val t0 = SystemClock.uptimeMillis()
             val x = target.width / 2f
@@ -277,16 +277,16 @@ val reactionWordsPlugin = plugin {
                 fires++
                 note("fire kind=$kind seq=$pendingSeq view=${v.javaClass.simpleName} w=${v.width} h=${v.height}")
                 if (kind == "all") v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                // 1) 반응 줄을 기억해 뒀으면 그 꾹 누르기 함수로
+                // 1) If the reaction row was remembered, use its long press function
                 val row = rowOf(v)
                 if (row != null) {
                     invoke1(row.longPress, row.first)
                     return
                 }
-                // 2) 아니면 옆의 첫 반응을 꾹 누른 것처럼 (디스코드가 같은 일을 한다)
+                // 2) Otherwise act as if the neighboring first reaction was long-pressed (Discord does the same)
                 val first = firstReactionNear(v)
                 if (first != null && first.performLongClick()) return
-                // 3) 반응 칸이 꾹 누르기를 터치로 직접 알아내는 버전: 옆 반응 칸에 손가락을 대고 있는 것처럼 터치를 보낸다
+                // 3) Versions where reaction cells detect long press from touches themselves: send touches as if a finger were held on the neighboring reaction
                 val sib = firstSibling(v)
                 if (sib != null) {
                     simulateLongPress(sib)
@@ -303,7 +303,7 @@ val reactionWordsPlugin = plugin {
             }
         }
 
-        // ── 반응 추가 버튼 크기 맞추기 + 옆에 "단어로 반응" 버튼 ─────────────
+        // ── Sizing the add reaction button + a "React with a word" button next to it ─────────────
         val wordButtons = WeakHashMap<View, View>()
         val scheduled = WeakHashMap<View, Boolean>()
         var fitSize = true
@@ -335,7 +335,7 @@ val reactionWordsPlugin = plugin {
             return a[0]
         }
 
-        /** 반응 추가 버튼(을 감싼 칸) 바로 앞의 보이는 반응 */
+        /** The visible reaction right before the add reaction button (or the cell wrapping it) */
         fun lastReactionBefore(v: View): View? {
             var self: View = v
             var p: Any? = v.parent
@@ -353,7 +353,7 @@ val reactionWordsPlugin = plugin {
             return null
         }
 
-        /** 반응 추가 버튼 아이콘 색 (없으면 반응 숫자 색을 흐리게) */
+        /** Add reaction button icon color (else the reaction count color, dimmed) */
         fun iconColor(add: View, sample: View?): Int {
             fun find(v: View?): android.widget.ImageView? {
                 if (v is android.widget.ImageView) return v
@@ -366,12 +366,12 @@ val reactionWordsPlugin = plugin {
         }
 
         /**
-         * 반응 추가 버튼(LinearLayout) "안"에 Aa 를 넣는다. 반응들이 있는 줄에 직접 끼우면 디스코드가 반응 칸을
-         * 순서대로 다시 쓰면서 Aa 가 반응 사이로 들어가거나 앱이 멈췄다.
-         * 버튼 칸과 아이콘은 그대로 두고, 버튼을 [정사각형][간격][정사각형] 폭으로 늘린 뒤
-         * 원래 배경을 두 번 그리는 배경(Twin)으로 바꿔서 두 개의 버튼처럼 보이게 한다.
+         * Aa is placed "inside" the add reaction button (LinearLayout). Inserting it directly into the row of reactions made Discord
+         * reuse reaction cells in order, so Aa ended up between reactions or the app froze.
+         * The button cell and icon stay as they are; the button is widened to [square][gap][square]
+         * and its background replaced with one that draws the original twice (Twin), so it looks like two buttons.
          */
-        /** 처음 본 왼쪽 여백 (줄이 바뀌면 이걸로 되돌린다) */
+        /** The left margin first seen (restored when the row changes) */
         val baseMargin = WeakHashMap<View, Int>()
 
         fun makeButton(add: View): TextView {
@@ -383,26 +383,26 @@ val reactionWordsPlugin = plugin {
             tv.includeFontPadding = false
             tv.contentDescription = "React with a word"
             tv.isClickable = true
-            // 어느 메시지인지는 반응 추가 버튼 옆의 반응으로 알아낸다
+            // Which message it is comes from the reaction next to the add reaction button
             tv.setOnClickListener { fire(add, "word") }
             buttonsMade++
             return tv
         }
 
-        // 앞에서 잰 값 (새 버튼이 생기자마자, 재기 전에 바로 적용해서 한발 늦게 바뀌지 않게)
+        // Previously measured values (applied right as a new button appears, before measuring, so it doesn't change a step late)
         var knownSize = 0
         var knownGap = 0
         var knownIconW = 0
         var knownT = Float.NaN
 
-        /** 처음 본 모양 (채팅 반응 줄이 아니면 이걸로 되돌린다) */
+        /** The look first seen (restored if it isn't a chat reaction row) */
         class Orig(val w: Int, val h: Int, val pl: Int, val pt: Int, val pr: Int, val pb: Int, val gravity: Int)
         val origLook = WeakHashMap<View, Orig>()
 
-        /** 크기가 맞지 않고 늘어나 버리는 곳(포럼 글 머리 등)의 버튼. 이런 곳은 원래대로 둔다 */
+        /** Buttons in places where sizing doesn't stick and they stretch (forum post headers etc.). Left as is there */
         val skipped = WeakHashMap<View, Boolean>()
         val stretchCount = WeakHashMap<View, Int>()
-        /** 버튼이 잴 때 써야 하는 크기 (폭, 높이) */
+        /** Size the button should use when measured (width, height) */
         val targetSize = WeakHashMap<View, Pair<Int, Int>>()
         val flexboxClass: Class<*>? = try {
             cl.loadClass(FLEXBOX)
@@ -420,7 +420,7 @@ val reactionWordsPlugin = plugin {
             return flexboxClass == null
         }
 
-        /** 줄 폭이 모자라도 줄이지 말고(다음 줄로 넘어가게), 남는다고 늘리지도 않게 */
+        /** Don't shrink when the row is short on width (wrap to the next line instead), and don't stretch when there's room */
         fun noFlex(x: View?) {
             val lp = x?.layoutParams ?: return
             try {
@@ -436,8 +436,8 @@ val reactionWordsPlugin = plugin {
         }
 
         /**
-         * 반응 추가 버튼 오른쪽에 Aa 한 칸이 들어갈 자리가 있는지 (오른쪽에 붙은 다른 버튼과 겹치지 않게).
-         * 화면 위치가 아니라 같은 칸 안의 위치로 잰다 (화면이 옆으로 밀려 들어오는 중에는 화면 위치가 화면 밖이라 늘 "자리 없음"이 됐다)
+         * Whether there's room for an Aa cell to the right of the add reaction button (so it doesn't overlap another button attached on the right).
+         * Measured by position within the same container, not on screen (while the screen slides in, the on-screen position is off screen, so it always said "no room")
          */
         fun roomForAa(v: View, size: Int, gap: Int): Boolean {
             val g = v.parent as? android.view.ViewGroup ?: return false
@@ -451,7 +451,7 @@ val reactionWordsPlugin = plugin {
                 val c = g.getChildAt(i)
                 if (c === v || c.visibility != View.VISIBLE || c.width <= 0) continue
                 val overlapsRow = c.top < bottom && c.bottom > top
-                // 오른쪽에 있거나 버튼 위를 덮는 칸(팔로우 버튼 등)
+                // Cells on the right or covering the button (follow button etc.)
                 if (overlapsRow && c.right > left + 1) limit = minOf(limit, maxOf(c.left, left))
             }
             val ok = need <= limit
@@ -459,7 +459,7 @@ val reactionWordsPlugin = plugin {
             return ok
         }
 
-        /** 버튼 안쪽에 반응 추가 버튼이 들어 있는지 (반응 줄 끝의 버튼 칸) */
+        /** Whether the add reaction button is inside (the button cell at the end of the reaction row) */
         fun holdsAdd(c: View): Boolean {
             if (addViewClass?.isInstance(c) == true) return true
             val g = c as? android.view.ViewGroup ?: return false
@@ -468,9 +468,9 @@ val reactionWordsPlugin = plugin {
         }
 
         /**
-         * 크기를 맞출 기준이 되는 반응.
-         * 채팅 반응 줄(ShortcutsFlexbox) 안이면 그 줄의 첫 반응, 아니면(포럼 글 머리) 바로 옆의 반응 줄.
-         * 그 밖으로는 올라가지 않는다 (예전에는 메시지 본문을 반응으로 잘못 잡아 버튼이 커다랗게 됐다)
+         * The reaction to size against.
+         * Inside a chat reaction row (ShortcutsFlexbox), that row's first reaction; otherwise (forum post header), the reaction row right next to it.
+         * Doesn't climb beyond that (previously it mistook the message body for a reaction and the button became huge)
          */
         fun reactionRef(v: View): View? {
             val minH = 16 * v.resources.displayMetrics.density
@@ -501,7 +501,7 @@ val reactionWordsPlugin = plugin {
             return null
         }
 
-        /** 반응이 안 보이는 곳의 버튼은 접어 둔다 (크기 0, 투명) */
+        /** Buttons where no reactions are visible are collapsed (size 0, transparent) */
         val collapsed = WeakHashMap<View, Boolean>()
 
         fun parents(v: View): String {
@@ -541,7 +541,7 @@ val reactionWordsPlugin = plugin {
                 val lp = v.layoutParams
                 origLook[v] = Orig(lp?.width ?: -2, lp?.height ?: -2, v.paddingLeft, v.paddingTop, v.paddingRight, v.paddingBottom, v.gravity)
             }
-            // 채팅 반응 줄(ShortcutsFlexbox) 안인지, 아니면 포럼 글 머리 같은 다른 곳인지
+            // Whether it's inside a chat reaction row (ShortcutsFlexbox) or elsewhere, like a forum post header
             val loose = !inChatRow(v)
             if (skipped[v] == true) {
                 trace(v, "ensure: skipped earlier, restore")
@@ -550,10 +550,10 @@ val reactionWordsPlugin = plugin {
             }
             val sib = reactionRef(v)
             var aa = wordButtons[v] as? TextView
-            // 원래 배경 (디스코드가 다시 넣으면 그게 새 원본)
+            // Original background (if Discord sets it again, that becomes the new original)
             val cur = v.background
             val orig = if (cur is Twin) cur.orig else cur
-            // 포럼 글 머리에서 옆에 보이는 반응이 없으면 버튼도 접어 둔다 (반응이 생기면 다시 편다)
+            // In a forum post header with no visible reaction next to it, collapse the button too (expanded again when reactions appear)
             if (loose && sib == null) {
                 if (collapsed[v] != true) trace(v, "ensure: LOOSE, no reaction shown next to it, collapse (now ${v.width}x${v.height})")
                 collapsed[v] = true
@@ -584,7 +584,7 @@ val reactionWordsPlugin = plugin {
                 val next = if (sp != null && i >= 0 && i + 1 < sp.childCount) sp.getChildAt(i + 1) else null
                 if (next != null && next.visibility == View.VISIBLE && next.left > sib.right) gap = next.left - sib.right
             }
-            // 포럼 글 머리는 줄이 넘어가지 않는다: 오른쪽 버튼(팔로우 등)까지 자리가 있을 때만 Aa
+            // Forum post headers don't wrap: Aa only if there's room up to the button on the right (follow etc.)
             val wantWord = showWord && (!loose || roomForAa(v, size, gap))
             if (!fitSize && !wantWord) {
                 trace(v, "ensure: fit and Aa both off")
@@ -594,22 +594,22 @@ val reactionWordsPlugin = plugin {
                 if (v.alpha != 1f) v.alpha = 1f
                 return
             }
-            // 버튼 크기: 정사각형 하나, Aa 가 있으면 둘 + 간격
+            // Button size: one square, or two + a gap with Aa
             val width = if (wantWord) size * 2 + gap else size
-            // 크기가 맞기 전(첫 순간)에는 숨겨서 뭉개진 모양이 보이지 않게
-            // 줄이 버튼을 늘리거나 줄이지 못하게 (포럼 글 머리에서는 남는 폭만큼 커다랗게 늘어났다).
-            // 감싼 칸까지 손대는 건 채팅 반응 줄에서만
+            // Hide it until sized (the first moment) so a squashed look never shows
+            // Keep the row from stretching or shrinking the button (in forum post headers it stretched to fill the spare width).
+            // Only touch the wrapping cell in chat reaction rows
             noFlex(v)
             if (!loose) noFlex(v.parent as? View)
-            // 줄이 우리가 정한 크기를 무시하고 늘릴 때만 포기한다. 우리가 전에 넣은 크기(Aa 가 있던 폭)를
-            // 늘어난 걸로 착각해 원래대로 두면, Aa 만 빠지고 긴 버튼이 남았다
+            // Only give up when the row ignores our size and stretches it. Mistaking the size we set earlier (the width with Aa)
+            // for a stretch and restoring it left a long button with only Aa missing
             val cl0 = v.layoutParams
             val ourW = cl0 != null && cl0.width > 0
             val ourH = cl0 != null && cl0.height > 0
             if (loose && v.height > 0 && v.width > 0 && ((ourW && v.width > cl0!!.width * 1.6f) || (ourH && v.height > cl0!!.height * 1.6f))) {
                 val n = (stretchCount[v] ?: 0) + 1
                 stretchCount[v] = n
-                // 원래대로 돌리면 디스코드도 똑같이 크게 늘려 버린다. 자리 잡는 단계에서 크기를 고정하니 기록만
+                // Restoring it makes Discord stretch it just as much. The size is pinned at layout time, so only log
                 if (n == 3) note("still stretched outside the chat row: w=${v.width} h=${v.height} set=${cl0!!.width}x${cl0.height} in ${parents(v)}")
                 v.requestLayout()
             } else {
@@ -619,7 +619,7 @@ val reactionWordsPlugin = plugin {
             trace(v, "ensure: ${if (loose) "LOOSE" else "chat"} want=${width}x$size now=${v.width}x${v.height} ready=$ready word=$wantWord gap=$gap sib=${sib?.let { "${it.javaClass.simpleName} ${it.width}x${it.height}" }} alpha=${v.alpha} ty=${v.translationY} ${lpStr(v.layoutParams)}")
             val alpha = if (ready) 1f else 0f
             if (v.alpha != alpha) v.alpha = alpha
-            // 버튼을 감싼 칸이 폭을 고정해 두면 늘어나지 못한다: 내용만큼으로
+            // If the cell wrapping the button pins its width it can't grow: make it wrap its content
             (v.parent as? View)?.takeIf { !loose && it !== sib?.parent }?.layoutParams?.let { plp ->
                 if (plp.width >= 0 && plp.width < width) {
                     plp.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -642,13 +642,13 @@ val reactionWordsPlugin = plugin {
                     v.layoutParams = lp
                 }
             }
-            // 배경
+            // Background
             if (wantWord) {
                 if (orig != null && (cur !is Twin || cur.gap != gap)) v.background = Twin(orig, gap)
             } else if (cur is Twin) {
                 v.background = cur.orig
             }
-            // 아이콘은 왼쪽 정사각형 가운데로 (아이콘 칸 자체는 건드리지 않고 왼쪽 여백만)
+            // Center the icon in the left square (only the left margin changes; the icon cell itself isn't touched)
             var iconW = 0
             for (i in 0 until v.childCount) {
                 val c = v.getChildAt(i)
@@ -657,7 +657,7 @@ val reactionWordsPlugin = plugin {
                 iconW += c.measuredWidth + (m?.leftMargin ?: 0) + (m?.rightMargin ?: 0)
             }
             if (iconW <= 0 && knownIconW > 0) iconW = knownIconW
-            // 기억해 두는 값은 채팅 반응 줄에서만 (포럼 글 머리의 큰 값이 채팅 버튼 크기를 망쳤다)
+            // Remembered values only come from chat reaction rows (the large values from forum post headers broke the chat button size)
             if (!loose && sib != null && sib.height > 0) {
                 knownSize = size
                 knownGap = gap
@@ -666,7 +666,7 @@ val reactionWordsPlugin = plugin {
             val padL = ((size - iconW) / 2).coerceAtLeast(0)
             if (v.gravity != (Gravity.START or Gravity.CENTER_VERTICAL)) v.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             if (v.paddingLeft != padL || v.paddingRight != 0 || v.paddingTop != 0 || v.paddingBottom != 0) v.setPadding(padL, 0, 0, 0)
-            // Aa: 오른쪽 정사각형
+            // Aa: the right square
             if (wantWord) {
                 if (aa == null) {
                     aa = makeButton(v)
@@ -691,12 +691,12 @@ val reactionWordsPlugin = plugin {
             } else if (aa != null) {
                 v.removeView(aa)
             }
-            // 왼쪽 간격을 반응 사이 간격과 같게 (화면에서 잰다)
+            // Make the left gap match the gap between reactions (measured on screen)
             val lastReaction = lastReactionBefore(v)
             val vlp = v.layoutParams as? android.view.ViewGroup.MarginLayoutParams
             if (vlp != null && !baseMargin.containsKey(v)) baseMargin[v] = vlp.marginStart
             if (loose && vlp != null) {
-                // 포럼 글 머리는 칸 배치(ConstraintLayout)가 위치를 정한다: 간격을 손대지 않는다 (손대면 계속 벌어졌다)
+                // In forum post headers a ConstraintLayout decides positions: leave the gap alone (touching it kept widening it)
                 val base = baseMargin[v] ?: vlp.marginStart
                 if (vlp.marginStart != base) {
                     vlp.marginStart = base
@@ -704,7 +704,7 @@ val reactionWordsPlugin = plugin {
                     v.layoutParams = vlp
                 }
             } else if (lastReaction != null && vlp != null && v.width > 0 && lastReaction.width > 0) {
-                // 같은 줄일 때만 (반응이 두 줄이 되어 버튼이 다음 줄 맨 앞으로 가면 앞 반응은 윗줄 끝이다)
+                // Only on the same line (if reactions wrap onto two lines and the button moves to the start of the next line, the previous reaction is at the end of the line above)
                 val a = IntArray(2)
                 val b = IntArray(2)
                 lastReaction.getLocationOnScreen(a)
@@ -724,8 +724,8 @@ val reactionWordsPlugin = plugin {
                     }
                 }
             }
-            // 세로 가운데: 같은 줄의 반응(바로 앞 반응)에 맞춘다. 반응이 두 줄이 되면 첫 반응은 윗줄이라
-            // 거기에 맞추면 버튼이 윗줄로 올라가 가려졌다. 옮기기 전 위치로 재고, 한 줄 넘게 차이 나면 옮기지 않는다
+            // Vertical centering: align with the reaction on the same line (the one right before). If reactions wrap, the first reaction is on the line above;
+            // aligning to it moved the button up and got it hidden. Measure from the position before moving, and don't move if it differs by more than a line
             val ref = lastReaction ?: sib
             if ((ref == null || ref.height <= 0 || v.height <= 0) && !knownT.isNaN()) v.translationY = knownT
             if (ref != null && ref.height > 0 && v.height > 0) {
@@ -753,12 +753,12 @@ val reactionWordsPlugin = plugin {
                     lastError = "button: $e"
                 }
                 if (v.alpha == 0f && collapsed[v] != true) {
-                    // 아직 크기가 안 맞으면 다시 재게 하고 몇 번 더 맞춰 본다
+                    // If the size still isn't right, request another measure and try a few more times
                     val n = (tries[v] ?: 0) + 1
                     tries[v] = n
                     if (n <= 6) {
                         trace(v, "retry $n: still hidden, now=${v.width}x${v.height} target=${targetSize[v]}")
-                        // 줄이 다시 배치해 주길 기다리지 않고 버튼 크기를 직접 맞춘다 (포럼 글 머리 줄은 다시 배치를 안 해 줘서 늘어난 채 남았다)
+                        // Size the button directly instead of waiting for the row to re-layout (forum post header rows never re-layout, so it stayed stretched)
                         val t = targetSize[v]
                         if (t != null && v.isAttachedToWindow && (v.width != t.first || v.height != t.second)) {
                             try {
@@ -774,7 +774,7 @@ val reactionWordsPlugin = plugin {
                         v.requestLayout()
                         v.postDelayed({ schedule(v) }, 16L)
                     } else {
-                        // 끝내 안 맞으면 보여는 준다 (배경은 Twin 이 알아서 원래 모양으로 그린다)
+                        // If it never fits, show it anyway (Twin draws the background in its original shape by itself)
                         v.alpha = 1f
                         lastError = "button size did not apply (w=${v.width}, h=${v.height})"
                         note("$lastError [${bid(v)}]")
@@ -788,7 +788,7 @@ val reactionWordsPlugin = plugin {
 
         val hooks = ArrayList<XC_MethodHook.Unhook>()
 
-        // 1. 반응 줄이 그려질 때 첫 반응과 "꾹 누르기" 함수를 기억한다
+        // 1. When the reaction row is drawn, remember the first reaction and the "long press" function
         try {
             val flexbox = cl.loadClass(FLEXBOX)
             hooks.addAll(
@@ -800,7 +800,7 @@ val reactionWordsPlugin = plugin {
                             try {
                                 val box = param.thisObject as? View ?: return
                                 val list = param.args.firstOrNull { it is List<*> } as? List<*>
-                                // 매개변수 중 Function1 두 개: 누르기, 꾹 누르기 순서
+                                // Two Function1 parameters: tap, then long press
                                 val types = (param.method as Method).parameterTypes
                                 val fns = types.indices.filter { types[it].name == "kotlin.jvm.functions.Function1" }.mapNotNull { param.args[it] }
                                 val first = list?.firstOrNull()
@@ -823,12 +823,12 @@ val reactionWordsPlugin = plugin {
             log.e(lastError)
         }
 
-        // 2. 버튼으로 들어오는 터치를 직접 보고 꾹 누르기를 알아낸다
+        // 2. Watch touches going into the button directly to detect a long press
         if (addViewClass != null) {
             try {
                 hooks.add(
                     XposedHelpers.findAndHookMethod(
-                        // 버튼은 LinearLayout 이라 ViewGroup 의 것을 잡는다
+                        // The button is a LinearLayout, so hook ViewGroup's method
                         android.view.ViewGroup::class.java,
                         "dispatchTouchEvent",
                         MotionEvent::class.java,
@@ -841,7 +841,7 @@ val reactionWordsPlugin = plugin {
                                 when (ev.actionMasked) {
                                     MotionEvent.ACTION_DOWN -> {
                                         cur?.let { it.view.removeCallbacks(it.run) }
-                                        // Aa 칸을 누른 거면 꾹 누르기를 보지 않는다 (Aa 가 알아서 받는다)
+                                        // If the Aa cell was pressed, don't watch for a long press (Aa handles it itself)
                                         val aa = wordButtons[v]
                                         if (aa != null && aa.parent === v && ev.x >= aa.left && ev.x <= aa.right) {
                                             press = null
@@ -853,7 +853,7 @@ val reactionWordsPlugin = plugin {
                                             if (press === p) {
                                                 p.fired = true
                                                 fire(v)
-                                                // 눌림 표시를 지운다
+                                                // Clear the pressed state
                                                 v.isPressed = false
                                             }
                                         }
@@ -874,7 +874,7 @@ val reactionWordsPlugin = plugin {
                                         v.removeCallbacks(cur.run)
                                         press = null
                                         if (cur.fired && ev.actionMasked == MotionEvent.ACTION_UP) {
-                                            // 꾹 누른 뒤 손을 떼면 이모지 창이 열리지 않게, 손 떼기 대신 취소를 보낸다
+                                            // After a long press, send a cancel instead of a release so the emoji picker doesn't open
                                             val cancel = MotionEvent.obtain(ev)
                                             cancel.action = MotionEvent.ACTION_CANCEL
                                             try {
@@ -897,9 +897,9 @@ val reactionWordsPlugin = plugin {
                 log.e(lastError)
             }
         }
-        // 3. 반응 추가 버튼이 자리를 잡을 때마다 크기를 맞추고 옆에 단어 버튼을 둔다
+        // 3. Each time the add reaction button is laid out, size it and place the word button next to it
         if (addViewClass != null) {
-            // 화면에 붙자마자(처음 그리기 전) 앞에서 잰 값으로 바로 바꾼다
+            // Apply the previously measured values as soon as it attaches (before the first draw)
             try {
                 hooks.add(
                     XposedHelpers.findAndHookMethod(
@@ -923,7 +923,7 @@ val reactionWordsPlugin = plugin {
             } catch (e: Throwable) {
                 lastError = "attach hook: $e"
             }
-            // 줄(포럼 글 머리 등)이 크기 지정을 무시하고 남는 폭만큼 늘리므로, 잴 때 아예 정한 크기로 재게 한다
+            // Rows (forum post headers etc.) ignore size specs and stretch to the spare width, so make it measure at exactly our size
             try {
                 hooks.add(
                     XposedHelpers.findAndHookMethod(
@@ -956,7 +956,7 @@ val reactionWordsPlugin = plugin {
             } catch (e: Throwable) {
                 lastError = "measure hook: $e"
             }
-            // 포럼 글 머리 줄은 잰 크기도 무시하고 자리를 크게 준다: 받은 자리 안에서 정한 크기로 (세로는 가운데)
+            // Forum post header rows ignore even the measured size and give a large slot: use our size within the given slot (vertically centered)
             try {
                 hooks.add(
                     XposedHelpers.findAndHookMethod(
@@ -1009,13 +1009,13 @@ val reactionWordsPlugin = plugin {
                             override fun afterHookedMethod(param: MethodHookParam) {
                                 val v = param.thisObject as View
                                 if (!addViewClass.isInstance(v)) return
-                                // 바로 고친다 (레이아웃 중에 다시 재기를 부르면 안드로이드가 같은 프레임에서 한 번 더 잰다)
+                                // Fix it right away (calling for a re-measure during layout makes Android measure once more in the same frame)
                                 try {
                                     ensure(v)
                                 } catch (e: Throwable) {
                                     lastError = "layout: $e"
                                 }
-                                // 다 그려진 뒤 위치를 한 번 더 맞춘다
+                                // Align the position once more after everything is drawn
                                 schedule(v)
                             }
                         },
@@ -1028,13 +1028,13 @@ val reactionWordsPlugin = plugin {
         unhooks = hooks
         log.i("rowHook=$rowHook touchHook=$touchHook")
 
-        /** 방금 반응 추가 버튼을 꾹 눌렀는지 (한 번 읽으면 지운다) */
+        /** Whether the add reaction button was just long-pressed (cleared once read) */
         registerNativeMethod("${manifest.id}.takeAddLongPress") {
             val ok = pendingAt != 0L && SystemClock.uptimeMillis() - pendingAt < pendingTtl()
             pendingAt = 0L
             ok
         }
-        /** 방금(3초 안) 반응 추가 버튼을 꾹 눌렀으면 그 번호, 아니면 0 (지우지 않는다) */
+        /** Counter value if the add reaction button was long-pressed just now (within 3 s), else 0 (not cleared) */
         registerNativeMethod("${manifest.id}.addPending") {
             if (pendingAt != 0L && SystemClock.uptimeMillis() - pendingAt < pendingTtl()) "$pendingSeq:$pendingKind" else ""
         }
@@ -1049,7 +1049,7 @@ val reactionWordsPlugin = plugin {
             true
         }
         registerNativeMethod("${manifest.id}.ping") { "pong" }
-        /** 지금 알고 있는 반응 추가 버튼 전부의 자세한 상태 (화면에 붙은 것부터) */
+        /** Detailed state of every known add reaction button (attached ones first) */
         registerNativeMethod("${manifest.id}.dump") {
             val sb = StringBuilder()
             val list = seenButtons.keys.toList().sortedByDescending { it.isAttachedToWindow }

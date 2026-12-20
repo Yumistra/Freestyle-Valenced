@@ -3,12 +3,16 @@
 	"id": "yumistra.show-hidden-channels",
 	"name": "Show Hidden Channels",
 	"description": "Shows channels you can't view in the channel list. Port of ShowHiddenChannelsLite by CyberKird.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "EyeIcon",
 	"version": "1.0.1",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

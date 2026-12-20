@@ -1,5 +1,5 @@
-//! MP4 "fast start": moov(목차)를 mdat 앞으로 옮긴다 (qt-faststart 와 같은 방식).
-//! MediaMuxer 는 moov 를 맨 뒤에 쓰는데, 디스코드가 직접 만든 영상은 항상 앞에 있어서 똑같이 맞춘다.
+//! MP4 "fast start": moves moov (the index) in front of mdat (same approach as qt-faststart).
+//! MediaMuxer writes moov at the end, but videos Discord makes itself always have it in front, so we match that.
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -36,7 +36,7 @@ fn atoms(f: &mut File) -> io::Result<Option<Vec<Atom>>> {
     Ok(Some(out))
 }
 
-/// 샘플 위치표(stco/co64)를 shift 만큼 민다
+/// Shifts the sample offset tables (stco/co64) by shift
 pub fn patch(b: &mut [u8], shift: u64) {
     let mut pos = 0usize;
     while pos + 8 <= b.len() {
@@ -72,7 +72,7 @@ pub fn patch(b: &mut [u8], shift: u64) {
     }
 }
 
-/// 고친 파일 경로 (보통 원래 경로 그대로). 이미 앞에 있거나 못 고치면 원래 경로
+/// Path of the fixed file (usually the original path). The original path if it's already in front or can't be fixed
 pub fn apply(path: &str) -> String {
     match run(path) {
         Ok(Some(p)) => p,

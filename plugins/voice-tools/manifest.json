@@ -3,12 +3,16 @@
 	"id": "yumistra.voice-tools",
 	"name": "Voice Tools",
 	"description": "Mute, unmute, deafen, undeafen, move or disconnect everyone in a voice channel at once, from the channel's long-press menu, when you have the permissions.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "VoiceNormalIcon",
 	"version": "1.0.1",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

@@ -3,9 +3,9 @@ package io.github.yumistra.messagelogger
 import java.io.File
 
 /**
- * 로그 저장본의 예비 사본.
- * 디스코드가 저장하는 도중에 꺼지면 저장소 파일이 반쯤 쓰인 채 남아, 다음에 켤 때 못 읽고 로그가 다 사라질 수 있다.
- * 그래서 따로 한 벌을 더 둔다: 임시 파일에 다 쓴 뒤 이름을 바꿔서 (반쯤 쓰인 파일이 남지 않게), 바로 앞의 것도 하나 남긴다.
+ * Backup copy of the saved logs.
+ * If Discord is killed mid-save, the storage file may be left half-written, unreadable on next launch, and all logs could be lost.
+ * So one more copy is kept: written fully to a temp file and then renamed (so no half-written file remains), keeping the previous one too.
  */
 internal object Backup {
     @Volatile var dir: File? = null
@@ -19,7 +19,7 @@ internal object Backup {
     fun write(json: String): Any? {
         val d = dir ?: return "no dir"
         return try {
-            // 너무 짧은 것 (빈 저장본) 으로 좋은 사본을 덮지 않는다
+            // Don't overwrite a good copy with one that's too short (an empty save)
             if (json.length < 20) return "skip"
             val tmp = File(d, "backup.tmp")
             tmp.writeText(json)
@@ -38,7 +38,7 @@ internal object Backup {
         }
     }
 
-    /** 읽을 수 있는 사본 (최신 것이 깨졌으면 그 앞의 것) */
+    /** A readable copy (the previous one if the latest is corrupt) */
     fun read(): Any? {
         if (dir == null) return ""
         for (f in arrayOf(main(), prev())) {

@@ -1,6 +1,6 @@
 name: Native build check
 
-# main 이 아닌 브랜치에서 네이티브(Kotlin) 부분이 컴파일되는지만 확인한다 (배포 안 함)
+# On branches other than main, only checks that the native (Kotlin) part compiles (no deploy)
 on:
   push:
     branches-ignore: [main]

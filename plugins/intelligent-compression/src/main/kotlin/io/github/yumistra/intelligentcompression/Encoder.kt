@@ -28,12 +28,12 @@ import java.nio.FloatBuffer
 import java.util.ArrayList
 
 /**
- * 디스코드 변환기 대신 쓰는 영상 인코더 (설정에서 고른다).
- *  - H.264 High 프로필 / H.265(HEVC) Main, VBR, 키프레임 10초
- *  - 해상도 줄이기는 GPU 로 (디코더 → SurfaceTexture → GLES 로 원하는 크기에 그리기 → 인코더 입력 Surface)
- *  - 프레임 수 줄이기는 그릴 프레임만 골라서
- *  - 소리는 Audio 로 다시 인코딩하거나 그대로 복사
- * Android CTS 의 ExtractDecodeEditEncodeMuxTest 와 같은 구조.
+ * Video encoder used instead of Discord's transcoder (chosen in settings).
+ *  - H.264 High profile / H.265 (HEVC) Main, VBR, keyframe every 10 seconds
+ *  - Downscaling on the GPU (decoder → SurfaceTexture → GLES draw at the target size → encoder input Surface)
+ *  - Frame rate reduction by choosing which frames to draw
+ *  - Audio re-encoded with Audio or copied as is
+ * Same structure as Android CTS's ExtractDecodeEditEncodeMuxTest.
  */
 internal object Encoder {
     const val AVC = "video/avc"
@@ -45,12 +45,12 @@ internal object Encoder {
         val height: Int,
         val fps: Double,
         val bitrate: Int,
-        /** 0 이하 = 소리 그대로 */
+        /** 0 or less = keep audio as is */
         val audioBitrate: Int,
         val mime: String,
     )
 
-    /** 이 기기에 그 코덱 인코더가 있는지 (있으면 그 인코더 이름) */
+    /** Whether this device has an encoder for that codec (its name if so) */
     fun encoderFor(mime: String): MediaCodecInfo? {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
         var fallback: MediaCodecInfo? = null
@@ -62,7 +62,7 @@ internal object Encoder {
             var j = 0
             while (j < types.size) {
                 if ((types[j] as java.lang.String).equalsIgnoreCase(mime)) {
-                    // 하드웨어 인코더 우선 (빠르다)
+                    // Prefer hardware encoders (faster)
                     val n = (c.name as java.lang.String).toLowerCase(java.util.Locale.ROOT) as java.lang.String
                     val software = n.startsWith("omx.google.") || n.startsWith("c2.android.")
                     if (!software) return c
@@ -74,7 +74,7 @@ internal object Encoder {
         return fallback
     }
 
-    /** 인코더가 못 하는 크기면 맞는 크기로 (비율 유지, 16의 배수) */
+    /** If the encoder can't handle the size, a supported size (aspect kept, multiples of 16) */
     fun fit(info: MediaCodecInfo, mime: String, w: Int, h: Int): IntArray {
         try {
             val caps = info.getCapabilitiesForType(mime).videoCapabilities
@@ -95,7 +95,7 @@ internal object Encoder {
         val info = encoderFor(plan.mime) ?: throw IllegalStateException("no " + plan.mime + " encoder")
         val size = fit(info, plan.mime, plan.width, plan.height)
 
-        // 트랙 찾기
+        // Find tracks
         val probe = Audio.extractor(uri)
         var videoIdx = -1
         var audioIdx = -1
@@ -127,11 +127,11 @@ internal object Encoder {
             }
         }
 
-        // 1. 소리 (먼저 메모리에: 목표 비트레이트라 작다)
+        // 1. Audio (into memory first: small at the target bitrate)
         val audioSamples = ArrayList<Audio.Sample>()
         var audioFormat: MediaFormat? = null
         if (srcAudio != null) {
-            // MP4 에 그대로 못 넣는 소리(AAC·Opus 가 아닌 것)는 다시 인코딩
+            // Re-encode audio that can't go into MP4 as is (anything other than AAC/Opus)
             val am = srcAudio.getString(MediaFormat.KEY_MIME) ?: ""
             val audioBitrate = if (plan.audioBitrate > 0) plan.audioBitrate else if (am != "audio/mp4a-latm" && am != "audio/opus") 128_000 else 0
             if (audioBitrate > 0) {
@@ -148,7 +148,7 @@ internal object Encoder {
             }
         }
 
-        // 2. 영상
+        // 2. Video
         val ctx = Ctx.context ?: throw IllegalStateException("no context")
         val dir = File(File(ctx.cacheDir, "intelligent-compression"), "" + System.currentTimeMillis())
         dir.mkdirs()
@@ -168,7 +168,7 @@ internal object Encoder {
             if (enc.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)) {
                 format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
             }
-            // 가장 좋은 프로필: H.264 High / HEVC Main
+            // Best profile: H.264 High / HEVC Main
             val want = if (plan.mime == AVC) MediaCodecInfo.CodecProfileLevel.AVCProfileHigh else MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
             val pls = caps.profileLevels
             var k = 0
@@ -191,7 +191,7 @@ internal object Encoder {
         } catch (_: Throwable) {
         }
         if (!configured) {
-            // 프로필·레벨을 못 받는 인코더면 빼고 다시
+            // If the encoder rejects the profile/level, retry without them
             format.removeKeySafe(MediaFormat.KEY_PROFILE)
             format.removeKeySafe(MediaFormat.KEY_LEVEL)
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -223,7 +223,7 @@ internal object Encoder {
         var encodeDone = false
         try {
             var guard = 0L
-            // 멈춤 방지: 30초 동안 아무 진전이 없으면 포기 (디스코드 변환기로 넘어간다)
+            // Stall guard: give up after 30 seconds without progress (falls back to Discord's transcoder)
             var progress = System.currentTimeMillis()
             while (!encodeDone && guard++ < 100_000_000L) {
                 if (System.currentTimeMillis() - progress > 30_000) throw IllegalStateException("encoder stalled")
@@ -246,7 +246,7 @@ internal object Encoder {
                     if (ob >= 0) {
                         progress = System.currentTimeMillis()
                         val pts = info2.presentationTimeUs
-                        // 프레임 수 줄이기: 다음 차례가 된 프레임만 그린다
+                        // Frame rate reduction: only draw frames whose turn has come
                         var render = info2.size > 0
                         if (render) {
                             if (nextUs < 0) nextUs = pts.toDouble()
@@ -266,7 +266,7 @@ internal object Encoder {
                         }
                     }
                 }
-                // 인코더 출력 꺼내기
+                // Drain encoder output
                 var draining = true
                 while (draining) {
                     val eb = encoder.dequeueOutputBuffer(encInfo, if (decodeDone) TIMEOUT_US else 0)
@@ -282,7 +282,7 @@ internal object Encoder {
                         val buf = encoder.getOutputBuffer(eb)!!
                         if ((encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) encInfo.size = 0
                         if (encInfo.size > 0 && muxing) {
-                            // 소리를 시간 순서로 섞어 넣는다
+                            // Interleave audio in time order
                             while (audioTrack >= 0 && ai < audioSamples.size && audioSamples[ai].pts <= encInfo.presentationTimeUs) {
                                 Audio.writeAudio(muxer, audioTrack, audioSamples[ai++], audioInfo)
                             }
@@ -332,11 +332,11 @@ internal object Encoder {
             output.release()
             input.release()
         }
-        // 디스코드가 만든 영상처럼 목차(moov)를 앞으로
+        // Move the index (moov) to the front, like videos Discord makes
         return FastStart.applyUri(Uri.fromFile(file).toString())
     }
 
-    /** 소리 그대로 복사용으로 압축된 샘플을 메모리에 */
+    /** Compressed samples in memory for copying audio as is */
     private fun copySamples(uri: String, idx: Int, f: MediaFormat, out: ArrayList<Audio.Sample>) {
         val ex = Audio.extractor(uri)
         ex.selectTrack(idx)
@@ -364,7 +364,7 @@ internal object Encoder {
     }
 }
 
-/** 인코더 입력 Surface 에 그리기 위한 EGL (녹화용 설정) */
+/** EGL for drawing into the encoder input Surface (recordable config) */
 private class InputSurface(private val surface: Surface) {
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -419,7 +419,7 @@ private class InputSurface(private val surface: Surface) {
     }
 }
 
-/** 디코더가 그리는 SurfaceTexture. 새 프레임을 기다렸다가 인코더 크기에 맞게 그린다 */
+/** SurfaceTexture the decoder draws into. Waits for a new frame and draws it at the encoder size */
 private class OutputSurface : SurfaceTexture.OnFrameAvailableListener {
     private val thread = HandlerThread("intelligent-compression-frames")
     private val texture: SurfaceTexture
@@ -474,7 +474,7 @@ private class OutputSurface : SurfaceTexture.OnFrameAvailableListener {
     }
 }
 
-/** 외부 텍스처(디코더 프레임)를 화면 전체에 그리는 셰이더 */
+/** Shader drawing an external texture (decoder frame) over the whole surface */
 private class TextureRender {
     var textureId = -1
     private var program = 0

@@ -57,12 +57,12 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 
 /**
- * Voice Overlay 의 네이티브 부분: PC 오버레이처럼 다른 앱(게임 등) 위에 음성 채널 사람들을 띄운다.
- *  - 사람 줄: 동그란 프로필 사진(말하면 초록 테두리) + 이름 칸. 말하지 않는 사람은 반투명 (부드럽게 바뀐다)
- *  - 맨 위 채팅 버튼: 디스코드 채팅처럼 생긴 간이 채팅 창
- *  - 길게 누르면 메뉴: 마이크 끄기, 헤드셋 끄기, 방송, 음성 채널 나가기
- * 아이콘은 디스코드 앱 안의 아이콘 그림을 이름으로 찾아 쓴다.
- * 다른 앱 위에 그리려면 "다른 앱 위에 표시" 권한이 필요하다. 없으면 디스코드 안에서만 보인다.
+ * Native part of Voice Overlay: shows the people in your voice channel on top of other apps (games etc.), like the PC overlay.
+ *  - Person rows: round avatar (green ring when speaking) + name box. People not speaking are semi-transparent (changes smoothly)
+ *  - Chat button at the top: a quick chat window styled like Discord chat
+ *  - Long-press menu: mute mic, deafen, stream, leave voice channel
+ * Icons are Discord's own icon drawables, looked up by name inside the app.
+ * Drawing over other apps needs the "Display over other apps" permission. Without it, it only shows inside Discord.
  */
 
 private data class Person(val id: String, val name: String, val avatar: String?, val speaking: Boolean, val muted: Boolean, val deafened: Boolean, val live: Boolean = false)
@@ -80,26 +80,26 @@ private val loading = ConcurrentHashMap.newKeySet<String>()
 @Volatile private var scale = 1f
 @Volatile private var opacity = 1f
 @Volatile private var idleAlpha = 0.45f
-/** 끌어서 옮기지 못하게 */
+/** Prevent dragging */
 @Volatile private var locked = false
-/** 터치가 오버레이를 지나 아래 앱으로 (FLAG_NOT_TOUCHABLE) */
+/** Touches pass through the overlay to the app underneath (FLAG_NOT_TOUCHABLE) */
 @Volatile private var passThrough = false
-/** 오버레이를 길게 누르면: menu, chat, off */
+/** On long-pressing the overlay: menu, chat, off */
 @Volatile private var longAction = "menu"
-/** 채팅 버튼: tap, long, hidden */
+/** Chat button: tap, long, hidden */
 @Volatile private var chatMode = "long"
 private var builtChatMode = ""
-/** 이름 자리: right (아바타 오른쪽), left (아바타 왼쪽), hidden (이름 숨김) */
+/** Name position: right (right of avatar), left (left of avatar), hidden (name hidden) */
 @Volatile private var nameMode = "right"
 private var builtNameMode = ""
-/** 디스코드가 직접 띄우는 오버레이 창을 막는다 */
+/** Block the overlay window Discord shows itself */
 @Volatile private var hideDiscordOverlay = false
-/** 붙이지 않고 막은 디스코드 창. 나중에 디스코드가 떼거나 옮기려 하면 무시한다 (안 붙은 창을 떼면 앱이 튕긴다) */
+/** Discord windows we blocked instead of adding. Later attempts by Discord to remove or move them are ignored (removing a window that was never added crashes the app) */
 private val blocked = java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>())
 
-/** 우리 창을 붙이는 중 (막지 않게) */
+/** We're adding our own window (don't block it) */
 private var addingOwn = false
-/** 본 다른 오버레이 창 (로그용) */
+/** Other overlay windows seen (for logs) */
 private val foreignWindows = ConcurrentLinkedQueue<String>()
 private fun addOwn(wm: WindowManager, v: View, lp: WindowManager.LayoutParams) {
     addingOwn = true
@@ -113,14 +113,14 @@ private fun isOverlayType(t: Int) = t == 2038 || t == 2002 || t == 2003 || t == 
 @Volatile private var posX = 24
 @Volatile private var posY = 200
 @Volatile private var lastError = ""
-/** 내 상태 (메뉴 글자에 쓴다) */
+/** My state (used for menu labels) */
 @Volatile private var selfMute = false
 @Volatile private var selfDeaf = false
 @Volatile private var streaming = false
 
 private var resumed: Activity? = null
 
-/** JS 로 보낼 일 (JS 가 events 로 가져간다): action(name), chatOpen, chatClose, send(text) */
+/** Events to send to JS (JS takes them via events): action(name), chatOpen, chatClose, send(text) */
 private val events = ConcurrentLinkedQueue<String>()
 private fun emitEvent(type: String, extra: Map<String, Any?> = emptyMap()) {
     val o = JSONObject()
@@ -148,10 +148,10 @@ private fun windowManager(c: Context): Pair<WindowManager, Boolean>? {
     return wm to system
 }
 
-// ── 디스코드 아이콘 ──────────────────────────────────────────────
+// ── Discord icons ──────────────────────────────────────────────
 /**
- * 아이콘 이름 후보 (앞의 것부터). 디스코드(리액트 네이티브)의 아이콘 그림은 앱 리소스에
- * "…_microphoneicon" 처럼 경로를 이어 붙인 이름으로 들어 있어서, 이름 끝으로 찾는다
+ * Icon name candidates (earlier first). Discord's (React Native) icon drawables are stored in app resources
+ * under names with the path joined, like "…_microphoneicon", so they're found by name suffix
  */
 private val ICONS = mapOf(
     "chat" to listOf("chaticon", "chatsmileicon", "textchannelicon"),
@@ -170,7 +170,7 @@ private val ICON_WORDS = ICONS
 private val iconIds = ConcurrentHashMap<String, Int>()
 private val iconNames = ConcurrentHashMap<String, String>()
 private var allDrawables: List<String>? = null
-/** 리소스 이름을 찾을 패키지 (R 클래스를 찾은 쪽) */
+/** Package to look up resource names in (where the R class was found) */
 private var resPkg: String? = null
 
 private fun resId(c: Context, name: String): Int {
@@ -184,7 +184,7 @@ private fun resId(c: Context, name: String): Int {
 private fun drawableNames(c: Context): List<String> {
     allDrawables?.let { return it }
     val out = ArrayList<String>()
-    // 모드 앱은 패키지 이름이 바뀌어 있어서 원래 이름(com.discord)의 R 도 찾아본다
+    // Modded apps have a renamed package, so also look for R under the original name (com.discord)
     for (pkg in listOf(c.packageName, "com.discord")) {
         try {
             val cls = Class.forName("$pkg.R\$drawable", false, c.classLoader)
@@ -195,7 +195,7 @@ private fun drawableNames(c: Context): List<String> {
             lastError = "R.drawable ($pkg): $e"
         }
     }
-    // R 클래스가 줄여져 없으면 리소스 번호를 차례로 훑는다 (drawable 종류 번호를 찾아 그 안을 끝까지)
+    // If the R class was stripped, scan resource ids in order (find the drawable type id and go through it to the end)
     if (out.isEmpty()) {
         try {
             val res = c.resources
@@ -241,7 +241,7 @@ private fun iconId(c: Context, key: String): Int {
     var name = ""
     val all = drawableNames(c)
     for (want in ICONS[key].orEmpty()) {
-        // 이름 끝이 "_microphoneicon" 이거나 그 자체 (짧은 것부터)
+        // Names ending in "_microphoneicon" or exactly that (shortest first)
         val cand = all.filter { it == want || it.endsWith("_$want") }.sortedBy { it.length }
         for (n in cand) {
             val id = resId(c, n)
@@ -265,7 +265,7 @@ private fun iconDrawable(c: Context, key: String, tint: Int): Drawable? = try {
     null
 }
 
-/** 아이콘 칸 (못 찾으면 대신 글자) */
+/** Icon view (text instead if not found) */
 private fun iconView(c: Context, key: String, sizeDp: Float, tint: Int, fallback: String): View {
     val d = iconDrawable(c, key, tint)
     if (d != null) {
@@ -284,7 +284,7 @@ private fun iconView(c: Context, key: String, sizeDp: Float, tint: Int, fallback
     return t
 }
 
-// ── 프로필 사진 ─────────────────────────────────────────────────
+// ── Avatars ─────────────────────────────────────────────────
 private fun circle(src: Bitmap): Bitmap {
     val size = minOf(src.width, src.height)
     val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -323,7 +323,7 @@ private fun loadAvatar(url: String, into: AvatarView) {
     }
 }
 
-/** 사진 칸: 사진 + 테두리 (말하면 초록, 부드럽게 바뀐다) */
+/** Avatar view: picture + ring (green when speaking, changes smoothly) */
 private class AvatarView(c: Context) : View(c) {
     var bmp: Bitmap? = null
     var initial = "?"
@@ -354,7 +354,7 @@ private class AvatarView(c: Context) : View(c) {
         val w = width.toFloat()
         val r = w / 2f
         val border = w * 0.07f
-        // 테두리: 어두운 회색 → 초록
+        // Ring: dark gray → green
         val g = ring
         p.style = Paint.Style.FILL
         p.color = Color.argb((160 + 95 * g).toInt(), (30 + (35 - 30) * g).toInt(), (31 + (165 - 31) * g).toInt(), (34 + (90 - 34) * g).toInt())
@@ -375,7 +375,7 @@ private class AvatarView(c: Context) : View(c) {
     }
 }
 
-// ── 오버레이 (사람 목록) ─────────────────────────────────────────
+// ── Overlay (people list) ─────────────────────────────────────────
 private class Row(val view: LinearLayout, val avatar: AvatarView, val name: TextView, val status: LinearLayout)
 
 private var root: LinearLayout? = null
@@ -385,23 +385,23 @@ private val rows = LinkedHashMap<String, Row>()
 private var chatBtn: View? = null
 private var builtScale = 0f
 /**
- * 터치 통과일 때 채팅 버튼은 따로 작은 창에 둔다: 그 창만 터치를 받고, 나머지 오버레이는 전부 아래 앱으로 넘긴다.
- * (한 번 받은 터치를 나중에 다른 앱으로 넘길 수는 없어서, 버튼 자리는 탭도 길게 누르기도 버튼이 받는다)
+ * With touch pass-through, the chat button lives in its own small window: only that window takes touches, and the rest of the overlay passes everything to the app underneath.
+ * (A touch already received can't later be handed to another app, so at the button's spot both taps and long presses go to the button)
  */
 private var btnWin: android.widget.FrameLayout? = null
 private var btnWm: WindowManager? = null
 private var builtSplit = false
 private val splitButton get() = passThrough && chatMode != "hidden"
 
-/** 짧은 탭을 게임으로 다시 눌러 준 마지막 결과 (로그용) */
+/** Last result of re-sending a short tap to the game (for logs) */
 @Volatile private var tapPass = "not tried"
 private var downRawX = 0f
 private var downRawY = 0f
 
 /**
- * 버튼 창이 받아 버린 짧은 탭을 아래 앱(게임)에 다시 눌러 준다.
- * 버튼 창을 잠깐 터치 통과로 바꾼 뒤 같은 자리에 탭을 넣는다.
- * 다른 앱에 터치를 넣는 건 보통 앱에게 막혀 있어서 (INJECT_EVENTS), 루트가 있으면 su 로도 시도한다.
+ * Re-sends a short tap the button window swallowed to the app underneath (the game).
+ * Briefly switches the button window to touch pass-through, then injects a tap at the same spot.
+ * Injecting touches into other apps is normally blocked for apps (INJECT_EVENTS), so with root it's also tried via su.
  */
 private fun passTap(x: Float, y: Float) {
     val holder = btnWin ?: return
@@ -418,7 +418,7 @@ private fun passTap(x: Float, y: Float) {
         try {
             Thread.sleep(60)
             val imClass = Class.forName("android.hardware.input.InputManager")
-            // 안드로이드 16 에는 getInstance 가 없다: 시스템 서비스로 받는다
+            // Android 16 has no getInstance: get it as a system service
             val im = holder.context.getSystemService(Context.INPUT_SERVICE)
                 ?: imClass.getMethod("getInstance").invoke(null)
             val inject = imClass.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType)
@@ -455,8 +455,8 @@ private fun passTap(x: Float, y: Float) {
     }.start()
 }
 
-// ── 디스코드 열기, 눌러서 말하기 ───────────────────────────────────
-/** 디스코드 화면을 앞으로 (원래 디스코드 오버레이의 "디스코드 열기") */
+// ── Opening Discord, push to talk ───────────────────────────────────
+/** Brings Discord to the front ("Open Discord" in the original Discord overlay) */
 private fun openDiscord() {
     val c = ctx() ?: return
     try {
@@ -468,7 +468,7 @@ private fun openDiscord() {
     }
 }
 
-/** 눌러서 말하기 버튼을 보일지 (디스코드가 눌러서 말하기 모드이고 설정이 켜져 있을 때 JS 가 알려준다) */
+/** Whether to show the push-to-talk button (JS reports it when Discord is in push-to-talk mode and the setting is on) */
 @Volatile private var pttOn = false
 private var pttWin: android.widget.FrameLayout? = null
 private var pttWm: WindowManager? = null
@@ -476,7 +476,7 @@ private var pttDown = false
 private var builtPttScale = 0f
 private var builtPttSlot = false
 
-/** 말하기 버튼 자리: 채팅 버튼 오른쪽, 채팅 버튼을 숨겼으면 그 자리 */
+/** Talk button position: right of the chat button, or in its place if the chat button is hidden */
 private fun pttX(c: Context, x: Int) = if (chatMode == "hidden") x else x + dp(c, 46f * scale)
 
 private fun detachPtt() {
@@ -492,7 +492,7 @@ private fun detachPtt() {
     }
 }
 
-/** 오버레이를 끌면 따라온다 (채팅 버튼 오른쪽) */
+/** Follows when the overlay is dragged (right of the chat button) */
 private fun movePtt(x: Int, y: Int) {
     val w = pttWin ?: return
     val wm = pttWm ?: return
@@ -506,7 +506,7 @@ private fun movePtt(x: Int, y: Int) {
     }
 }
 
-/** 눌러서 말하기 버튼: 누르고 있는 동안만 말이 나간다. 터치 통과일 때도 따로 창이라 눌린다 */
+/** Push-to-talk button: audio goes out only while held. It's a separate window, so it's pressable even with touch pass-through */
 @SuppressLint("ClickableViewAccessibility")
 private fun attachPtt(c: Context, wm: WindowManager, system: Boolean) {
     val size = dp(c, 40f * scale)
@@ -565,7 +565,7 @@ private fun attachPtt(c: Context, wm: WindowManager, system: Boolean) {
     }
 }
 
-/** 메인 스레드에서, 오류가 나도 앱이 튕기지 않게 */
+/** On the main thread, and the app doesn't crash on errors */
 private fun ui(block: () -> Unit) {
     main.post {
         try {
@@ -597,7 +597,7 @@ private fun ensureRoot(c: Context): LinearLayout {
     var moved = false
     var longDone = false
     val slop = ViewConfiguration.get(c).scaledTouchSlop
-    // 길게 누르면 메뉴
+    // Long press opens the menu
     val long = Runnable {
         if (!moved) {
             longDone = true
@@ -708,7 +708,7 @@ private fun makeRow(c: Context, p: Person): Row {
     box.addView(status)
     val blp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
     if (nameMode == "left") {
-        // 이름 상자를 아바타 왼쪽에
+        // Name box to the left of the avatar
         blp.rightMargin = gap
         row.addView(box, blp)
         row.addView(av, LinearLayout.LayoutParams(size, size))
@@ -720,12 +720,12 @@ private fun makeRow(c: Context, p: Person): Row {
     return Row(row, av, name, status)
 }
 
-/** 이름 옆 상태 아이콘 (마이크 꺼짐, 헤드셋 꺼짐) */
+/** Status icons next to the name (mic muted, deafened) */
 private fun setStatus(c: Context, r: Row, p: Person) {
     r.status.removeAllViews()
     val red = Color.rgb(242, 63, 67)
     if (p.live) {
-        // 방송 중: 디스코드처럼 빨간 LIVE 표시
+        // Streaming: a red LIVE badge like Discord
         val live = TextView(c)
         live.text = "LIVE"
         live.textSize = 10f * scale
@@ -744,12 +744,12 @@ private fun setStatus(c: Context, r: Row, p: Person) {
     } ?: return
     val v: View = iconView(c, key, 15f * scale, red, if (key == "headsetOff") "D" else "M")
     val lp = LinearLayout.LayoutParams(dp(c, 15f * scale), dp(c, 15f * scale))
-    // 이름이 없으면 첫 아이콘 앞에 띄우지 않는다
+    // Without a name, no gap before the first icon
     if (nameMode != "hidden" || r.status.childCount > 0) lp.leftMargin = dp(c, 6f * scale)
     r.status.addView(v, lp)
 }
 
-/** 이름을 숨기면 상태 표시(LIVE, 마이크, 헤드셋)가 있을 때만 상자를 보여 준다 */
+/** With the name hidden, the box only shows when there are status badges (LIVE, mic, headset) */
 private fun fitBox(c: Context, r: Row) {
     val box = r.status.parent as? View ?: return
     if (nameMode != "hidden") {
@@ -760,12 +760,12 @@ private fun fitBox(c: Context, r: Row) {
     box.setPadding(dp(c, 7f * scale), dp(c, 5f * scale), dp(c, 7f * scale), dp(c, 5f * scale))
 }
 
-/** 지금 상태대로 다시 그린다 (메인 스레드). 줄은 다시 만들지 않고 고쳐서 바뀐 것만 부드럽게 */
+/** Redraws for the current state (main thread). Rows are updated rather than rebuilt, so only changes animate */
 private fun render() {
     try {
         renderUnsafe()
     } catch (e: Throwable) {
-        // 통화가 끝나는 중처럼 창이 사라지는 사이에 오류가 나도 디스코드가 튕기지 않게
+        // So Discord doesn't crash if an error happens while the window is going away (e.g. as a call ends)
         lastError = "render: $e"
     }
 }
@@ -778,7 +778,7 @@ private fun renderUnsafe() {
         detach()
         return
     }
-    // 음성 채널에 있으면 (말하는 사람만 보기로 아무도 안 보여도) 채팅 버튼은 남긴다
+    // While in a voice channel the chat button stays (even if nobody shows under speaking-only mode)
     val want = overlayOn && people.isNotEmpty() && (if (inDiscord) !hideInDiscord || !system else system)
     if (!want) {
         if (chatOpen && people.isEmpty()) closeChat()
@@ -787,10 +787,10 @@ private fun renderUnsafe() {
         return
     }
     val r = ensureRoot(c)
-    // 채팅 버튼을 숨겼어도 말하기 버튼이 있으면 그 자리를 비워 둔다 (사람 줄과 겹치지 않게)
+    // Even with the chat button hidden, keep its spot free if the talk button is there (so it doesn't overlap the person rows)
     val pttSlot = chatMode == "hidden" && pttOn
     if (builtScale != scale || builtChatMode != chatMode || builtSplit != splitButton || builtPttSlot != pttSlot || builtNameMode != nameMode) {
-        // 크기가 바뀌면 처음부터
+        // If the size changed, start over
         r.removeAllViews()
         rows.clear()
         detachButton()
@@ -818,7 +818,7 @@ private fun renderUnsafe() {
             toggleChat()
         }
         if (chatMode == "long") {
-            // 누른 자리 기억 (짧은 탭을 게임으로 다시 눌러 줄 때 쓴다)
+            // Remember where it was pressed (used when re-sending a short tap to the game)
             b.setOnTouchListener { _, e ->
                 if (e.actionMasked == MotionEvent.ACTION_DOWN) {
                     downRawX = e.rawX
@@ -826,7 +826,7 @@ private fun renderUnsafe() {
                 }
                 false
             }
-            // 톡 누르면: 터치 통과일 때는 게임으로 넘기고, 아니면 살짝 눌리는 것만 보인다
+            // Tap: with touch pass-through, hand it to the game; otherwise just show a slight press
             b.setOnClickListener {
                 if (splitButton) passTap(downRawX, downRawY)
                 else it.animate().scaleX(0.95f).scaleY(0.95f).setDuration(60).withEndAction { it.animate().scaleX(1f).scaleY(1f).setDuration(100).start() }.start()
@@ -838,13 +838,13 @@ private fun renderUnsafe() {
             }
         } else {
             b.setOnClickListener(press)
-            // 탭으로 열기일 때 길게 누르기는 아무것도 하지 않는다
+            // When opening by tap, long press does nothing
             b.setOnLongClickListener { true }
         }
         val lp = LinearLayout.LayoutParams(size, size)
         lp.bottomMargin = gap
         if (splitButton) {
-            // 버튼은 따로 창에, 오버레이 안에는 같은 크기의 빈자리 (사람 줄 위치가 그대로)
+            // The button lives in its own window; inside the overlay there's an empty spot of the same size (so person rows stay in place)
             val holder = android.widget.FrameLayout(c)
             holder.addView(b, android.widget.FrameLayout.LayoutParams(size, size))
             btnWin = holder
@@ -857,7 +857,7 @@ private fun renderUnsafe() {
         lp.bottomMargin = gap
         r.addView(View(c), 0, lp)
     }
-    // 빠진 사람은 흐려지며 사라진다
+    // People who left fade out
     val ids = shown.map { it.id }.toSet()
     for ((id, row) in rows.entries.toList()) {
         if (id in ids) continue
@@ -873,7 +873,7 @@ private fun renderUnsafe() {
             rows[p.id] = row
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             lp.bottomMargin = gap
-            // 이름이 왼쪽이면 아바타가 오른쪽 끝에 맞춰 줄 선다
+            // With names on the left, avatars line up at the right edge
             if (nameMode == "left") lp.gravity = Gravity.END
             row.view.alpha = 0f
             row.view.translationX = -dp(c, 12f).toFloat()
@@ -887,12 +887,12 @@ private fun renderUnsafe() {
         row.avatar.setSpeaking(p.speaking, !fresh)
         setStatus(c, row, p)
         fitBox(c, row)
-        // 말하는 사람은 뚜렷하게, 조용한 사람은 반투명하게
+        // Speaking people are clear, quiet people semi-transparent
         val to = if (p.speaking) 1f else idleAlpha
         if (fresh) row.view.animate().alpha(to).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
         else if (row.view.alpha != to) row.view.animate().alpha(to).setDuration(if (p.speaking) 90 else 260).start()
     }
-    // 터치 통과일 때 투명도는 창 쪽(lp.alpha)에서 준다 (안드로이드 12+ 규칙, 아래)
+    // With touch pass-through, opacity is applied on the window (lp.alpha) (Android 12+ rule, below)
     r.alpha = if (passThrough && Build.VERSION.SDK_INT >= 31) 1f else opacity
     if (attachedTo !== wm || attachedSystem != system) {
         detach()
@@ -905,7 +905,7 @@ private fun renderUnsafe() {
             PixelFormat.TRANSLUCENT,
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        // 안드로이드 12 부터는 다른 앱 위 창이 많이 불투명하면 터치 통과가 막힌다: 통과일 때는 창 자체 투명도를 낮춰 둔다
+        // Since Android 12, touch pass-through is blocked if a window over other apps is too opaque: lower the window's own opacity when passing through
         if (passThrough && Build.VERSION.SDK_INT >= 31) lp.alpha = minOf(opacity, 0.8f)
         lp.x = posX
         lp.y = posY
@@ -920,7 +920,7 @@ private fun renderUnsafe() {
             lastError = "attach: $e"
         }
     }
-    // 따로 떼어 낸 채팅 버튼 창 (터치를 받는 창)
+    // The separate chat button window (the one that takes touches)
     val holder = btnWin
     if (splitButton && holder != null && btnWm == null && attachedTo != null) {
         val lp = WindowManager.LayoutParams(
@@ -944,7 +944,7 @@ private fun renderUnsafe() {
     if (pttOn && attachedTo != null) attachPtt(c, wm, system) else detachPtt()
 }
 
-// ── 길게 누르기 메뉴 ─────────────────────────────────────────────
+// ── Long-press menu ─────────────────────────────────────────────
 private var menu: LinearLayout? = null
 private var menuWm: WindowManager? = null
 
@@ -1007,7 +1007,7 @@ private fun showMenu() {
     item("stream", if (streaming) "Stop streaming" else "Go Live", white, "L", "stream")
     item("discord", "Open Discord", white, "O", "open")
     item("leave", "Leave voice", red, "X", "leave")
-    // 메뉴 바깥을 누르면 닫는다
+    // Tapping outside the menu closes it
     val lp = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1033,14 +1033,14 @@ private fun showMenu() {
         menu = box
         menuWm = wm
         box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(170).setInterpolator(DecelerateInterpolator()).start()
-        // 5초 동안 안 고르면 닫는다
+        // Closes if nothing is chosen within 5 seconds
         main.postDelayed({ if (menu === box) hideMenu() }, 5000)
     } catch (e: Throwable) {
         lastError = "menu: $e"
     }
 }
 
-// ── 간이 채팅 창 (디스코드 채팅처럼) ─────────────────────────────
+// ── Quick chat window (like Discord chat) ─────────────────────────────
 @Volatile private var chatTitle = ""
 @Volatile private var chatLines: List<ChatLine> = emptyList()
 private var chatRoot: LinearLayout? = null
@@ -1059,7 +1059,7 @@ private fun closeChat() {
     try {
         closeChatUnsafe()
     } catch (e: Throwable) {
-        // 통화가 끝나는 중처럼 창이 사라지는 사이에 오류가 나도 디스코드가 튕기지 않게
+        // So Discord doesn't crash if an error happens while the window is going away (e.g. as a call ends)
         lastError = "closeChat: $e"
     }
 }
@@ -1086,7 +1086,7 @@ private fun buildChat(c: Context): LinearLayout {
     b.background = pill(c, Color.argb(245, 49, 51, 56), 16f)
     b.elevation = dp(c, 10f).toFloat()
     b.clipToOutline = true
-    // 위: 채널 이름 + 닫기
+    // Top: channel name + close
     val head = LinearLayout(c)
     head.orientation = LinearLayout.HORIZONTAL
     head.gravity = Gravity.CENTER_VERTICAL
@@ -1109,7 +1109,7 @@ private fun buildChat(c: Context): LinearLayout {
     close.setOnClickListener { closeChat() }
     head.addView(close)
     b.addView(head)
-    // 가운데: 메시지
+    // Middle: messages
     val sv = ScrollView(c)
     sv.isVerticalScrollBarEnabled = false
     val list = LinearLayout(c)
@@ -1117,7 +1117,7 @@ private fun buildChat(c: Context): LinearLayout {
     list.setPadding(0, dp(c, 6f), 0, dp(c, 6f))
     sv.addView(list)
     b.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-    // 아래: 입력칸 + 보내기
+    // Bottom: input + send
     val inputRow = LinearLayout(c)
     inputRow.orientation = LinearLayout.HORIZONTAL
     inputRow.gravity = Gravity.CENTER_VERTICAL
@@ -1169,7 +1169,7 @@ private fun openChat() {
     try {
         openChatUnsafe()
     } catch (e: Throwable) {
-        // 통화가 끝나는 중처럼 창이 사라지는 사이에 오류가 나도 디스코드가 튕기지 않게
+        // So Discord doesn't crash if an error happens while the window is going away (e.g. as a call ends)
         lastError = "openChat: $e"
     }
 }
@@ -1179,7 +1179,7 @@ private fun openChatUnsafe() {
     val (wm, system) = windowManager(c) ?: return
     hideMenu()
     val box = buildChat(c)
-    // 입력해야 해서 이 창은 키보드를 받을 수 있게 (FLAG_NOT_FOCUSABLE 없이)
+    // This window needs typing, so it can take the keyboard (no FLAG_NOT_FOCUSABLE)
     val w = dp(c, 320f)
     val lp = WindowManager.LayoutParams(
         w,
@@ -1212,7 +1212,7 @@ private fun openChatUnsafe() {
     }
 }
 
-/** 디스코드 메시지처럼: 프로필 사진, 이름(역할 색), 시간, 내용. 같은 사람이 이어 쓰면 내용만 */
+/** Like a Discord message: avatar, name (role color), time, content. Consecutive messages from the same person show content only */
 private fun messageView(c: Context, m: ChatLine): View {
     val av = dp(c, 36f)
     val row = LinearLayout(c)
@@ -1263,7 +1263,7 @@ private fun renderChat() {
     try {
         renderChatUnsafe()
     } catch (e: Throwable) {
-        // 통화가 끝나는 중처럼 창이 사라지는 사이에 오류가 나도 디스코드가 튕기지 않게
+        // So Discord doesn't crash if an error happens while the window is going away (e.g. as a call ends)
         lastError = "renderChat: $e"
     }
 }
@@ -1273,7 +1273,7 @@ private fun renderChatUnsafe() {
     val list = chatList ?: return
     chatTitleView?.text = chatTitle
     val lines = chatLines
-    // 처음이거나 줄었으면 다시, 늘었으면 새 메시지만 붙인다 (새 것은 아래에서 올라오며 나타난다)
+    // Rebuild on first show or when it shrank; when it grew, only append new messages (new ones slide up from below)
     if (lines.size < chatShown || chatShown == 0) {
         list.removeAllViews()
         for (m in lines) list.addView(messageView(c, m))
@@ -1294,7 +1294,7 @@ val voiceOverlayPlugin = plugin {
     var unhooks = emptyList<XC_MethodHook.Unhook>()
 
     start {
-        // 디스코드 화면이 앞에 있는지 (디스코드 안에서는 숨기기)
+        // Whether the Discord screen is in front (hidden while inside Discord)
         val hooks = mutableListOf<XC_MethodHook.Unhook>()
         try {
             hooks += XposedHelpers.findAndHookMethod(Activity::class.java, "onResume", object : XC_MethodHook() {
@@ -1313,7 +1313,7 @@ val voiceOverlayPlugin = plugin {
         } catch (e: Throwable) {
             lastError = "lifecycle hook: $e"
         }
-        // 디스코드 자체 오버레이 창 막기: 앱이 다른 앱 위 창을 붙일 때, 우리 것이 아니면 (설정이 켜져 있을 때) 붙이지 않는다
+        // Block Discord's own overlay window: when the app adds a window over other apps that isn't ours (and the setting is on), don't add it
         try {
             hooks += XposedHelpers.findAndHookMethod(
                 "android.view.WindowManagerImpl",
@@ -1340,7 +1340,7 @@ val voiceOverlayPlugin = plugin {
         } catch (e: Throwable) {
             lastError = "window hook: $e"
         }
-        // 막은 창을 디스코드가 떼거나(removeView) 옮기려(updateViewLayout) 하면 아무것도 하지 않는다
+        // If Discord tries to remove (removeView) or move (updateViewLayout) a blocked window, do nothing
         try {
             val skip = object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
@@ -1371,7 +1371,7 @@ val voiceOverlayPlugin = plugin {
                 false
             }
         }
-        /** 내 상태: [마이크 꺼짐, 헤드셋 꺼짐, 방송 중] */
+        /** My state: [mic muted, deafened, streaming] */
         registerNativeMethod("${manifest.id}.self") { args ->
             selfMute = args.getOrNull(0) == true
             selfDeaf = args.getOrNull(1) == true
@@ -1411,7 +1411,7 @@ val voiceOverlayPlugin = plugin {
             while (true) out += events.poll() ?: break
             "[" + out.joinToString(",") + "]"
         }
-        /** 간이 채팅 내용: {title, messages: [{author, color, avatar, time, content, head}]} */
+        /** Quick chat contents: {title, messages: [{author, color, avatar, time, content, head}]} */
         registerNativeMethod("${manifest.id}.chat") { args ->
             try {
                 val o = JSONObject(args.getOrNull(0) as? String ?: "{}")
@@ -1467,7 +1467,7 @@ val voiceOverlayPlugin = plugin {
                 "error" to lastError,
             )
         }
-        /** 이름에 낱말이 든 디스코드 아이콘 (아이콘 이름 찾기용) */
+        /** Discord icons whose name contains the word (for finding icon names) */
         registerNativeMethod("${manifest.id}.findIcons") { args ->
             val c = ctx() ?: return@registerNativeMethod ""
             val word = (args.getOrNull(0) as? String).orEmpty()

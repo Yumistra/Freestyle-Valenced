@@ -3,12 +3,16 @@
 	"id": "yumistra.message-actions",
 	"name": "Message Actions",
 	"description": "Quick actions for your own messages.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "PencilIcon",
 	"version": "1.0.7",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js",

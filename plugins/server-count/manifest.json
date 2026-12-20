@@ -3,12 +3,16 @@
 	"id": "yumistra.server-count",
 	"name": "Server Count",
 	"description": "/servers tells you how many servers you're in.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "ServerIcon",
 	"version": "1.0.0",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

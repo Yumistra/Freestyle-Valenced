@@ -7,16 +7,16 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /**
- * 앱의 RecyclerView 를 이름 말고 모양으로 찾는다.
+ * Finds the app's RecyclerView by shape rather than by name.
  *
- * 디스코드는 버전에 따라 androidx 안쪽 이름까지 줄여 버린다 (352.7: getChildViewHolder → M, ViewHolder → k3.k1 …).
- * RecyclerView 클래스 이름과 안드로이드 기본 메서드(onLayout 등)는 남으니, 나머지는 인자·반환 타입으로 고른다:
- *  - ViewHolder: (View) → X 메서드의 X 중, 추상 클래스이고 View 필드(itemView)가 있는 것
- *  - 줄의 ViewHolder: (View) → ViewHolder (static 이 있으면 그것)
- *  - 어댑터 위치: (ViewHolder) → int  (getAdapterPositionInRecyclerView. 지워진 줄이면 -1)
- *  - 장식 여백: (View) → Rect  (getItemDecorInsetsForChild)
- *  - 항목 id: ViewHolder 의 하나뿐인 long 필드 (mItemId)
- * 못 찾은 건 null 이고, 그걸 쓰는 기능만 꺼진다.
+ * Depending on the version, Discord minifies even androidx internals (352.7: getChildViewHolder → M, ViewHolder → k3.k1 …).
+ * The RecyclerView class name and Android framework methods (onLayout etc.) survive, so the rest is chosen by parameter/return types:
+ *  - ViewHolder: among X in (View) → X methods, the abstract class with a View field (itemView)
+ *  - A row's ViewHolder: (View) → ViewHolder (the static one, if any)
+ *  - Adapter position: (ViewHolder) → int  (getAdapterPositionInRecyclerView; -1 for removed rows)
+ *  - Decoration insets: (View) → Rect  (getItemDecorInsetsForChild)
+ *  - Item id: the only long field on ViewHolder (mItemId)
+ * Anything not found is null, and only the features using it are disabled.
  */
 internal class Recycler(cl: ClassLoader) {
     val rv: Class<*> = cl.loadClass(NAME)
@@ -53,7 +53,7 @@ internal class Recycler(cl: ClassLoader) {
         }
     }
 
-    /** 무엇을 찾았는지 (로그용) */
+    /** What was found (for logs) */
     fun describe() = "holder=${holderClass?.name} holderOf=${holderOf?.name} pos=${adapterPos?.name} id=${itemIdField?.name} decor=${decorInsets?.name}"
 
     fun holder(list: View, child: View): Any? = try {
@@ -67,7 +67,7 @@ internal class Recycler(cl: ClassLoader) {
         null
     }
 
-    /** 어댑터 위치. 지워졌거나(-1) 알 수 없으면 null 이 아닌 -1, 찾을 방법이 없으면 null */
+    /** Adapter position. -1 (not null) if removed (-1) or unknown; null if there's no way to look it up */
     fun adapterPosition(list: View, child: View): Int? {
         val m = adapterPos ?: return null
         val h = holder(list, child) ?: return null
@@ -80,7 +80,7 @@ internal class Recycler(cl: ClassLoader) {
 
     val canTellRemoved get() = holderOf != null && adapterPos != null
 
-    /** 레이아웃 중에 떨어지는 줄이 "지워진" 항목인지 (스크롤로 빠지는 줄은 위치가 남아 있다) */
+    /** Whether a row detaching during layout is a "removed" item (rows scrolled out keep their position) */
     fun isRemoved(list: View, child: View): Boolean = adapterPosition(list, child) == -1
 
     fun itemId(list: View, child: View): Long? {
@@ -105,8 +105,8 @@ internal class Recycler(cl: ClassLoader) {
 }
 
 /**
- * 채팅 목록 클래스. 이름(ChatListView)이 줄여져 있어도 RN 뷰 매니저(ChatListViewManager)는 이름이 남으니
- * 그 매니저가 만드는 뷰의 타입으로 찾는다.
+ * Chat list class. Even if its name (ChatListView) is minified, the RN view manager (ChatListViewManager) keeps its name,
+ * so we find it by the type of view that manager creates.
  */
 internal fun findChatListClass(cl: ClassLoader): Class<*>? {
     try {

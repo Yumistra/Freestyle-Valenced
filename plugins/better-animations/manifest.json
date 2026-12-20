@@ -3,12 +3,16 @@
 	"id": "yumistra.better-animations",
 	"name": "Better Animations",
 	"description": "Animations everywhere, or none at all.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "MagicWandIcon",
 	"version": "1.0.31",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js",

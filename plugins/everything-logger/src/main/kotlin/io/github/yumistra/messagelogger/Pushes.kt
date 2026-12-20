@@ -5,17 +5,17 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 디스코드 푸시 알림으로 온 메시지를 파일에 적어 둔다 (앱이 꺼져 있어도 알림을 받으면 프로세스가 뜬다).
- * 디스코드는 삭제·수정을 푸시하지 않으므로, JS 가 나중에 이걸 서버가 보내 준 메시지와 비교해서 지워졌는지·고쳐졌는지 알아낸다.
+ * Writes messages that arrive as Discord push notifications to a file (receiving a notification starts the process even when the app is closed).
+ * Discord doesn't push deletes/edits, so JS later compares these with the messages the server returns to detect deletions and edits.
  *
- * 걸리는 곳: com.discord.notifications.client.NotificationClient.onNotificationReceived(Context, Map<String, String>, long)
- * (FCM NotificationService.onMessageReceived 가 데이터를 Map 으로 바꿔 넘기는 곳)
+ * Hooked at: com.discord.notifications.client.NotificationClient.onNotificationReceived(Context, Map<String, String>, long)
+ * (where FCM NotificationService.onMessageReceived converts the data to a Map and passes it on)
  */
 internal object Pushes {
     @Volatile
     var file: File? = null
 
-    /** 한 줄에 메시지 하나 (JSON). 너무 커지지 않게 이 이상이면 앞쪽을 버린다 */
+    /** One message (JSON) per line. Beyond this size the oldest part is dropped so it doesn't grow too large */
     private const val MAX_BYTES = 2L * 1024 * 1024
 
     private val lock = Any()
@@ -47,7 +47,7 @@ internal object Pushes {
         synchronized(lock) {
             try {
                 if (f.exists() && f.length() > MAX_BYTES) {
-                    // 뒤쪽 절반만 남긴다 (줄 경계에서)
+                    // Keep only the latter half (at a line boundary)
                     val text = read(f)
                     var cut = text.length / 2
                     while (cut < text.length && text[cut] != '\n') cut++
@@ -59,7 +59,7 @@ internal object Pushes {
         }
     }
 
-    /** JS 가 가져가면 비운다 */
+    /** Cleared once JS takes it */
     fun take(): String {
         val f = file ?: return ""
         synchronized(lock) {
@@ -110,7 +110,7 @@ internal class OnPush(private val mapAt: Int) : XC_MethodHook() {
     override fun beforeHookedMethod(param: MethodHookParam) {
         try {
             val arg = param.args[mapAt] ?: return
-            // 예전: Map 그대로. 새 디스코드: FirebaseMessagingService.onMessageReceived(RemoteMessage) → getData()
+            // Old: the Map as is. New Discord: FirebaseMessagingService.onMessageReceived(RemoteMessage) → getData()
             val data = (arg as? Map<*, *>) ?: (arg.javaClass.getMethod("getData").invoke(arg) as? Map<*, *>) ?: return
             Pushes.record(data)
         } catch (t: Throwable) {

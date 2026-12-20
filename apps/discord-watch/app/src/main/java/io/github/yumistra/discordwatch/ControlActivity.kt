@@ -15,11 +15,11 @@ import android.provider.Settings
 import org.json.JSONObject
 
 /**
- * 화면 없는 앱. Message Logger 플러그인(디스코드 안)이 이 투명한 Activity 를 열어서 명령을 보낸다.
+ * Headless app. The Message Logger plugin (inside Discord) opens this transparent Activity to send commands.
  *  cmd = status | setup | deliver | clearToken | battery | uninstall
- *  setup 은 token, notify, enabled 중 보낸 것만 바꾼다.
- * 연 앱이 디스코드인지 확인하고, 그 앱을 기록을 보낼 곳으로 정한다 (패키지 이름을 따로 적지 않는다).
- * 할 일을 하고 상태를 디스코드로 보낸 뒤 바로 닫힌다.
+ *  setup only changes whichever of token, notify, enabled were sent.
+ * Checks that the opening app is Discord and makes it the destination for records (no hard-coded package name).
+ * Does the work, sends the status back to Discord and closes immediately.
  */
 class ControlActivity : Activity() {
     private var handled = false
@@ -64,7 +64,7 @@ class ControlActivity : Activity() {
                     val on = i.getBooleanExtra("enabled", false) && Store.hasToken(this)
                     Store.setEnabled(this, on)
                     if (on) {
-                        // 다른 계정 토큰으로 바꿨으면 새로 연결한다
+                        // Reconnect if switched to another account's token
                         if (newToken && Status.running) WatchService.stop(this)
                         WatchService.start(this)
                     } else {
@@ -84,7 +84,7 @@ class ControlActivity : Activity() {
             }
             "deliver" -> WatchService.deliver(this)
             "uninstall" -> {
-                // 계정과 기록부터 지우고 안드로이드의 앱 지우기 창을 연다
+                // Clear the account and records first, then open Android's uninstall dialog
                 Store.setEnabled(this, false)
                 WatchService.stop(this)
                 Store.clearToken(this)
@@ -104,14 +104,14 @@ class ControlActivity : Activity() {
             }
             "battery" -> askBattery()
             else -> {
-                // 켜 두었는데 꺼져 있으면 (휴대폰이 껐다든가) 다시 켠다
+                // If it's supposed to be on but stopped (e.g. the phone killed it), restart it
                 if (Store.enabled(this) && Store.hasToken(this) && !Status.running) WatchService.start(this)
             }
         }
         Control.report(this)
     }
 
-    /** 연 앱의 패키지 이름. 디스코드가 아니면 null */
+    /** Package name of the opening app. null if it isn't Discord */
     private fun caller(): String? {
         var pkg: String? = null
         if (Build.VERSION.SDK_INT >= 34) pkg = launchedFromPackage
@@ -156,7 +156,7 @@ class ControlActivity : Activity() {
     }
 }
 
-/** 상태를 디스코드(Message Logger)로 보낸다 */
+/** Sends the status to Discord (Message Logger) */
 object Control {
     const val ACTION_STATUS = "io.github.yumistra.discordwatch.STATUS"
     private var lastReport = 0L
@@ -211,7 +211,7 @@ object Control {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var pending = false
 
-    /** 자주 바뀌는 상태는 2초에 한 번만. 그 사이 바뀐 건 2초가 지나면 마지막 상태로 한 번 더 보낸다 */
+    /** Frequently changing status is sent at most every 2 seconds. Changes in between are sent once more with the latest status after 2 seconds */
     fun reportSoon(ctx: Context) {
         val app = ctx.applicationContext ?: ctx
         val wait = 2000 - (System.currentTimeMillis() - lastReport)
@@ -227,7 +227,7 @@ object Control {
     }
 }
 
-/** 휴대폰을 켜거나 앱을 업데이트하면 다시 켠다 (켜 두었을 때만) */
+/** Restart after the phone boots or the app updates (only if it was on) */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Store.enabled(context) && Store.hasToken(context)) {
@@ -240,8 +240,8 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 /**
- * 디스코드가 화면에 돌아왔을 때 보내는 "쌓인 기록 보내 줘" (화면 없이).
- * 디스코드는 화면 뒤에 있는 동안 기록을 받지 않는다 (얼어 있는 앱에 보내면 안드로이드가 그 앱을 끈다)
+ * "Send me the queued records", sent when Discord returns to the foreground (headless).
+ * Discord doesn't receive records while in the background (sending to a frozen app makes Android kill it)
  */
 class DeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

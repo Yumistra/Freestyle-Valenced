@@ -3,12 +3,16 @@
 	"id": "yumistra.clean-emoji",
 	"name": "Clean Emoji",
 	"description": "Hides emojis and stickers you can't use from the pickers.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "ReactionIcon",
 	"version": "1.0.1",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js"

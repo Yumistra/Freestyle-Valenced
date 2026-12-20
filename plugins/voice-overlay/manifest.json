@@ -3,12 +3,16 @@
 	"id": "yumistra.voice-overlay",
 	"name": "Voice Overlay",
 	"description": "Shows who is in your voice channel, and who is talking, over other apps like the PC overlay.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "VoiceNormalIcon",
 	"version": "1.0.7",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js",

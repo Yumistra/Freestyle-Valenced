@@ -3,12 +3,16 @@
 	"id": "yumistra.everything-logger",
 	"name": "Everything Logger",
 	"description": "Keeps deleted and edited messages, removed reactions, deleted channels and profile changes.",
-	"author": "Yumistra",
+	"author": "Yumistra (https://github.com/Yumistra \"GitHub\")",
 	"icon": "ChatXIcon",
 	"version": "1.5.9",
 	"dependencies": {
-		"valenced.api": {},
-		"discord": {}
+		"valenced.api": {
+			"version": ">=1 <2"
+		},
+		"discord": {
+			"version": "*"
+		}
 	},
 	"dist": {
 		"script": "index.js",

@@ -6,14 +6,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 디스코드 게이트웨이 연결 하나 (읽기만 한다: 연결 유지에 필요한 하트비트, 로그인, 이어 붙이기 말고는 아무것도 보내지 않는다).
- * 받은 이벤트는 [onDispatch] 로 넘긴다.
+ * A single Discord gateway connection (read-only: nothing is sent besides the heartbeat, identify and resume needed to stay connected).
+ * Received events are passed to [onDispatch].
  */
 class Gateway(
     private val token: String,
     private val onDispatch: (type: String, d: Any?) -> Unit,
     private val onState: (String) -> Unit,
-    /** 토큰이 틀려서 더 해 볼 수 없을 때 */
+    /** When the token is wrong and retrying is pointless */
     private val onFatal: (String) -> Unit,
 ) {
     private val thread = HandlerThread("gateway").apply { start() }
@@ -80,7 +80,7 @@ class Gateway(
         override fun run() {
             if (stopped) return
             if (!acked) {
-                // 대답이 없으면 연결이 죽은 것
+                // No reply means the connection is dead
                 reconnect(resume = true, delay = 1000)
                 return
             }
@@ -102,7 +102,7 @@ class Gateway(
             .put("device", android.os.Build.MODEL ?: "Android")
             .put("system_locale", java.util.Locale.getDefault().toLanguageTag())
         val presence = JSONObject().put("status", "unknown").put("since", 0).put("activities", JSONArray()).put("afk", true)
-        // 16: 사용자 객체 중복 제거, 512: 설정은 압축된 한 덩어리로 (READY 가 가벼워진다)
+        // 16: dedupe user objects, 512: settings as one compressed blob (makes READY lighter)
         send(2, JSONObject().put("token", token).put("capabilities", 16 or 512).put("properties", props).put("presence", presence).put("compress", false))
     }
 
@@ -122,7 +122,7 @@ class Gateway(
                     10 -> {
                         interval = o.optJSONObject("d")?.optLong("heartbeat_interval") ?: interval
                         handler.removeCallbacks(beat)
-                        // 처음 하트비트는 조금 기다렸다가 (디스코드 권장)
+                        // Wait a little before the first heartbeat (as Discord recommends)
                         handler.postDelayed(beat, (interval * Math.random()).toLong())
                         identify()
                     }
@@ -165,7 +165,7 @@ class Gateway(
             handler.post {
                 if (!current()) return@post
                 when (code) {
-                    // 토큰이 틀림, 다시 해 봐야 소용없다
+                    // Wrong token; retrying won't help
                     4004 -> {
                         stopped = true
                         onFatal("Invalid token (4004)")

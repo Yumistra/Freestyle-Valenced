@@ -14,20 +14,20 @@ import android.widget.TextView
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 
-// JS(rows.ts)와 같아야 한다: 반응 이모지 displayName 끝에 붙는 표시  지운수,색,f? 
+// Must match JS (rows.ts): marker appended to a reaction emoji's displayName  removedCount,color,f? 
 private const val MARK_START = ''
 private const val MARK_END = ''
 
-/** 모두 지운 이모지 버튼의 빨간 상자 (알아보려고 따로 만든 종류) */
+/** Red box on the fully removed emoji button (a separate class so it can be recognized) */
 internal class RemovedPillBackground : GradientDrawable()
 
-/** 우리가 붙인 빨간 (n) (다음에 다시 그릴 때 알아보고 지우려고 따로 만든 종류) */
+/** The red (n) we added (a separate class so it can be recognized and removed on the next redraw) */
 internal class RemovedCountSpan(color: Int) : ForegroundColorSpan(color)
 
 /**
- * 채팅 메시지 아래 반응 버튼들 (com.discord.reactions.ShortcutsFlexbox).
- * 디스코드가 버튼들을 다 그린 뒤, 이모지 설명(contentDescription)에 JS 가 넣어 둔 표시가 있는 버튼의 숫자 옆에
- * 빨간 (n) 을 붙인다. 모두 지운 이모지 버튼(f)은 숫자 대신 빨간 (n) 만.
+ * Reaction buttons below chat messages (com.discord.reactions.ShortcutsFlexbox).
+ * After Discord draws the buttons, a red (n) is added next to the count on buttons whose emoji description (contentDescription) carries the marker JS inserted.
+ * Fully removed emoji buttons (f) show only the red (n) instead of a count.
  */
 internal object Pills : XC_MethodHook() {
     @Volatile
@@ -77,7 +77,7 @@ internal object Pills : XC_MethodHook() {
                     return
                 }
             }
-            // 예전에 붙인 (n), 빨간 상자가 남아 있으면 지운다 (다시 반응해서 표시가 없어진 경우)
+            // Remove a previously added (n) or red box if left over (e.g. the marker disappeared after reacting again)
             if (depth > 0) {
                 clear(v)
                 plainBox(v)
@@ -95,7 +95,7 @@ internal object Pills : XC_MethodHook() {
         d
     }
 
-    /** "n,색" 또는 "n,색,f" (코틀린 표준 함수 없이) */
+    /** "n,color" or "n,color,f" (without Kotlin stdlib functions) */
     private fun mark(pill: View, body: String) {
         val j = body as java.lang.String
         val c1 = j.indexOf(','.code)
@@ -124,10 +124,10 @@ internal object Pills : XC_MethodHook() {
         if (only) redBox(pill, color) else plainBox(pill)
     }
 
-    /** 원래 상자 (디스코드가 다시 그리지 않고 우리 상자가 남을 때 되돌리려고) */
+    /** The original box (to restore it if Discord doesn't redraw and our box is left behind) */
     private val original = java.util.WeakHashMap<View, Drawable?>()
 
-    /** 지워진 메시지처럼: 옅은 빨간 바탕 + 빨간 테두리, 모서리는 원래 상자와 같게 */
+    /** Like a deleted message: pale red fill + red border, same corners as the original box */
     private fun redBox(pill: View, color: Int) {
         val now = pill.background
         if (now !is RemovedPillBackground) original[pill] = now
@@ -175,7 +175,7 @@ internal object Pills : XC_MethodHook() {
         return s.substring(0, i)
     }
 
-    /** 버튼 안의 숫자 글자: 숫자 바꿈 상자(TextSwitcher)의 지금 글자, 없으면 숫자만 있는 글자 */
+    /** The count text in the button: the current text of the count switcher (TextSwitcher), or else the count-only text */
     private fun countView(v: View): TextView? = switcher(v, 0) ?: numberText(v, 0)
 
     private fun switcher(v: View, depth: Int): TextView? {

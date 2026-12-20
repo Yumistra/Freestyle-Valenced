@@ -1,6 +1,6 @@
 name: Discord Watch app
 
-# 디스코드가 꺼져 있을 때 지운 메시지를 잡는 앱 (apps/discord-watch) 을 빌드해서 watch-apk 브랜치에 올린다
+# Builds the app that catches deleted messages while Discord is closed (apps/discord-watch) and pushes it to the watch-apk branch
 on:
   push:
     branches-ignore: ['helper-*', test-jars, watch-apk]

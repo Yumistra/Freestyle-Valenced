@@ -9,12 +9,12 @@ import app.valenced.plugins.plugin
 import app.valenced.xposed.api.registerNativeMethod
 
 /**
- * Intelligent Compression 네이티브 부분.
- *  - info(uri): 파일 크기·종류·이름 (JSON)
- *  - image(uri, targetBytes): 사진을 targetBytes 이하에서 가장 큰(=가장 좋은) JPEG 로. 백그라운드에서 돌고 작업 번호를 돌려준다
- *  - job(id): 그 작업 상태 (JSON)
- *  - audio(uri, bitrate) / audioJob(id): 영상의 소리만 그 비트레이트로 다시 인코딩 (Audio.kt)
- * (람다 대신 객체로 써서 kotlin 표준 라이브러리 람다 클래스에 기대지 않는다)
+ * Native part of Intelligent Compression.
+ *  - info(uri): file size, type and name (JSON)
+ *  - image(uri, targetBytes): turns an image into the largest (= best) JPEG at or under targetBytes. Runs in the background and returns a job id
+ *  - job(id): status of that job (JSON)
+ *  - audio(uri, bitrate) / audioJob(id): re-encodes only a video's audio at that bitrate (Audio.kt)
+ * (Written as objects instead of lambdas so it doesn't depend on Kotlin stdlib lambda classes)
  */
 internal object Ctx {
     @Volatile
@@ -44,7 +44,7 @@ private object AudioJob : Function1<List<Any?>, Any?> {
     override fun invoke(args: List<Any?>): Any? = Audio.job(args[0].toString())
 }
 
-/** config(limit, images, videos): JS 가 지금 채널의 업로드 한도와 설정을 알려 준다 */
+/** config(limit, images, videos): JS reports the current channel's upload limit and settings */
 private object SetConfig : Function1<List<Any?>, Any?> {
     override fun invoke(args: List<Any?>): Any? {
         val limit = (args[0] as Number).toLong()
@@ -52,7 +52,7 @@ private object SetConfig : Function1<List<Any?>, Any?> {
         if (args.size > 1) Config.images = args[1] == true
         if (args.size > 2) Config.videos = args[2] == true
         if (args.size > 3 && args[3] is String) Config.codec = args[3] as String
-        // Rust 라이브러리는 미리 불러 둔다 (설정 화면에서 되는지 바로 보이게, 첫 압축도 빨라진다)
+        // Load the Rust library up front (so the settings screen shows right away whether it works, and the first compression is faster)
         if (!Native.ready && Native.status == "not loaded") {
             val t = Thread(LoadNative, "intelligent-compression-load")
             t.priority = Thread.MIN_PRIORITY
@@ -92,7 +92,7 @@ private object OnStart : Function1<PluginScope, Unit> {
         scope.registerNativeMethod("yumistra.intelligent-compression.audioJob", AudioJob)
         scope.registerNativeMethod("yumistra.intelligent-compression.config", SetConfig)
         scope.registerNativeMethod("yumistra.intelligent-compression.toasts", TakeToasts)
-        // 디스코드가 파일을 준비하는 곳 (Resolve.kt)
+        // Where Discord prepares files (Resolve.kt)
         try {
             Resolve.loader = scope.classLoader
             val c = scope.classLoader.loadClass("com.discord.media.MediaManagerModule")
@@ -110,7 +110,7 @@ private object OnStart : Function1<PluginScope, Unit> {
                 i = 0
                 while (i < ms.size) {
                     val m = ms[i++]
-                    // 안드로이드에선 거부만 하는 compressVideo 도 같은 식으로 처리 (디스코드가 file:// 영상에 부르는 경우)
+                    // compressVideo, which only rejects on Android, is handled the same way (when Discord calls it for file:// videos)
                     if (m.name == "compressVideo" && m.parameterTypes.size == 3) {
                         unhooks.add(de.robv.android.xposed.XposedBridge.hookMethod(m, OnResolve))
                         names.append(", compressVideo")

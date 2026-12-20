@@ -10,9 +10,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 알림 창에 떠 있는 디스코드 알림을 읽는다 (앱이 꺼져 있을 때 온 알림도 남아 있다).
- * 디스코드는 메시지 알림을 MessagingStyle 로 만들고, 메시지마다 글·보낸 사람·시각(= 메시지 ID 의 시각)을 넣는다.
- * 앱은 자기가 띄운 알림을 NotificationManager.getActiveNotifications 로 읽을 수 있다.
+ * Reads Discord notifications in the notification shade (notifications that arrived while the app was closed remain too).
+ * Discord builds message notifications with MessagingStyle, with text, sender and time (= the message ID's timestamp) per message.
+ * An app can read its own notifications via NotificationManager.getActiveNotifications.
  */
 internal object Tray {
     @Volatile
@@ -71,7 +71,7 @@ internal object Tray {
     private fun str(c: CharSequence?): String = c?.toString() ?: ""
 }
 
-/** 플러그인 JS 가 묻는 네이티브 상태 (yumistra.everything-logger.status) */
+/** Native status queried by the plugin JS (yumistra.everything-logger.status) */
 internal object Diag {
     @Volatile
     var hooked = ""

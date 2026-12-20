@@ -14,10 +14,10 @@ import android.os.Environment
 import android.provider.MediaStore
 
 /**
- * JS 가 부르는 것들:
- *  - notify: 지운 메시지 휴대폰 알림 (누르면 디스코드의 그 메시지로)
- *  - export: 로그 JSON 을 Download/EverythingLogger 에 저장
- *  - takeCompanion: 알림 앱(디스코드가 꺼져 있을 때 기록하는 앱)이 보내 둔 기록 가져오기
+ * Things JS calls:
+ *  - notify: phone notification for deleted messages (tapping goes to that message in Discord)
+ *  - export: save log JSON to Download/EverythingLogger
+ *  - takeCompanion: fetch records left by the companion app (which logs while Discord is closed)
  */
 internal object Extras {
     const val CHANNEL = "message-logger-deleted"
@@ -83,7 +83,7 @@ internal object Extras {
         return f.absolutePath
     }
 
-    /** 메시지 링크를 이 디스코드에서 연다 (알림을 눌렀을 때와 같이, 디스코드가 그 메시지로 간다) */
+    /** Opens a message link in this Discord (like tapping a notification, Discord goes to that message) */
     fun openLink(args: List<Any?>): Any? {
         val ctx = Tray.context ?: return "error: no context"
         val url = args.getOrNull(0)?.toString() ?: return "error: no url"
@@ -106,7 +106,7 @@ internal object Extras {
         }
     }
 
-    /** 알림 앱이 보낸 기록을 파일에 이어 쓴다 (JS 가 나중에 가져간다) */
+    /** Appends records sent by the companion app to a file (JS takes them later) */
     fun append(lines: String) {
         val f = companionFile ?: return
         synchronized(this) {
@@ -137,7 +137,7 @@ internal object Extras {
     }
 }
 
-/** 알림 앱만 받는다 (안드로이드 14 부터는 보낸 앱을 확인할 수 있다) */
+/** Only accepts the companion app (since Android 14 the sending app can be verified) */
 internal class CompanionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Build.VERSION.SDK_INT >= 34) {

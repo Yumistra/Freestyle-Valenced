@@ -14,21 +14,21 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 큰 화면(react-native-screens 네이티브 스택) 전환을 "화면 전환" 효과로 바꾼다.
+ * Replaces full-screen (react-native-screens native stack) transitions with the "Screen transition" effect.
  *
- * RNS 는 화면을 열고 닫을 때 Fragment 에 setCustomAnimations(애니메이션 리소스)를 걸고,
- * Fragment 는 그 리소스를 AnimationUtils.loadAnimation 으로 읽는다.
- * JS 쪽이 효과를 줄 화면의 stackAnimation 을 ios_from_right 로 두면, 리소스 이름으로 역할을 알 수 있다:
- *   foreground_open  = 새로 열리는 화면      (숨은 상태 → 원래)
- *   background_open  = 그 아래로 깔리는 화면  (원래 → under)
- *   foreground_close = 닫히는 화면          (원래 → 나갈 때 효과)
- *   background_close = 다시 드러나는 화면    (under → 원래)
- * 그 역할에 맞는 우리 애니메이션을 돌려준다. 뒤로 가기·← 버튼·쓸어서 닫기 모두 같은 길로 지나간다.
+ * RNS sets setCustomAnimations (animation resources) on the Fragment when opening/closing screens,
+ * and the Fragment reads those resources with AnimationUtils.loadAnimation.
+ * If the JS side sets stackAnimation to ios_from_right on screens that should get the effect, the role is known from the resource name:
+ *   foreground_open  = the newly opening screen      (hidden → original)
+ *   background_open  = the screen going underneath   (original → under)
+ *   foreground_close = the closing screen            (original → exit effect)
+ *   background_close = the screen being revealed again (under → original)
+ * We return our animation for that role. Back, the ← button and swipe-to-close all go through the same path.
  */
 
 private const val MARKER = "rns_ios_from_right_"
 
-/** 효과의 한 상태. JS 의 Hidden(normalize 된 것)과 같은 필드 */
+/** One state of an effect. Same fields as JS's (normalized) Hidden */
 internal class Pose(
     val o: Float = 1f,
     val tx: Float = 0f,
@@ -61,7 +61,7 @@ internal class StackConfig(
     val position: String,
 )
 
-/** storage.json 의 native.stack (JS 가 효과 정의를 풀어서 넣어 둔다). 꺼져 있으면 null */
+/** native.stack in storage.json (JS puts expanded effect definitions there). null when off */
 internal fun loadStackConfig(dir: File): StackConfig? {
     try {
         val file = File(dir, "storage.json")
@@ -84,7 +84,7 @@ internal fun loadStackConfig(dir: File): StackConfig? {
     }
 }
 
-/** from → to 로 움직이는 애니메이션 (투명도·이동·크기·회전·뒤집기) */
+/** Animation from → to (opacity, offset, scale, rotation, flip) */
 internal class PoseAnimation(private val from: Pose, private val to: Pose, private val pivot: Pair<Float, Float>) : Animation() {
     private var w = 0f
     private var h = 0f
@@ -103,7 +103,7 @@ internal class PoseAnimation(private val from: Pose, private val to: Pose, priva
     }
 }
 
-/** from → to 의 t 지점 모습을 행렬에 넣고 투명도를 돌려준다 (크기 w×h, 기준점은 비율) */
+/** Puts the look at point t between from → to into the matrix and returns the opacity (size w×h, pivot as a fraction) */
 internal fun poseMatrix(from: Pose, to: Pose, t: Float, w: Float, h: Float, pivot: Pair<Float, Float>, camera: Camera, m: android.graphics.Matrix): Float {
     fun l(a: Float, b: Float) = a + (b - a) * t
     val tx = l(from.tx + from.txW * w, to.tx + to.txW * w)
@@ -135,15 +135,15 @@ internal class ScreenTransitions(private val config: () -> StackConfig?) {
     var played = 0
         private set
 
-    /** 안 끝나서 강제로 끝낸 화면 전환 수 */
+    /** Number of screen transitions force-finished because they didn't end */
     var stuck = 0
         private set
 
     /**
-     * Fragment 는 화면을 열고 닫을 때 setCustomAnimations 로 받은 애니메이션 리소스를 AnimationUtils.loadAnimation 으로 읽는다
-     * (RNS 의 onCreateAnimation/onCreateAnimator 가 null 일 때. 시트가 아닌 화면은 늘 그렇다).
-     * 디스코드 안쪽 이름(ScreenStackFragment, Fragment.onCreateAnimation …)은 버전마다 줄여지지만
-     * 안드로이드 기본 메서드와 리소스 이름(rns_ios_from_right_*)은 그대로라 그쪽을 잡는다.
+     * When opening/closing screens, the Fragment reads the animation resource from setCustomAnimations via AnimationUtils.loadAnimation
+     * (when RNS's onCreateAnimation/onCreateAnimator return null, which is always the case for non-sheet screens).
+     * Discord's internal names (ScreenStackFragment, Fragment.onCreateAnimation …) get minified per version,
+     * but Android framework methods and resource names (rns_ios_from_right_*) stay, so we hook those.
      */
     private fun hookAnimation(): XC_MethodHook.Unhook = XposedHelpers.findAndHookMethod(
         AnimationUtils::class.java,
@@ -159,13 +159,13 @@ internal class ScreenTransitions(private val config: () -> StackConfig?) {
                         played++
                     }
                 } catch (e: Throwable) {
-                    // 실패하면 RNS 기본 애니메이션 그대로
+                    // On failure, RNS's default animation as is
                 }
             }
         },
     )
 
-    /** 움직이는 동안만 화면을 GPU 레이어로 그려서 버벅이지 않게 */
+    /** Draw the screen as a GPU layer only while moving, to avoid stutter */
     private fun hookLayer(): XC_MethodHook.Unhook? = try {
         XposedHelpers.findAndHookMethod(
             View::class.java,
@@ -176,9 +176,9 @@ internal class ScreenTransitions(private val config: () -> StackConfig?) {
                     val anim = param.args[0] as? Animation ?: return
                     if (!isOurs(anim)) return
                     val view = param.thisObject as? View ?: return
-                    // 안전장치: 화면이 그려지지 않으면(가려졌거나 떨어졌으면) 애니메이션이 끝나지 않아
-                    // 화면 전환이 멈춘 채 회색 빈 화면이 남는다. 시간이 지나도 안 끝났으면 강제로 끝낸다
-                    // (clearAnimation 이 끝났다는 알림을 보내서 Fragment 가 전환을 마무리한다)
+                    // Safety net: if the screen isn't drawn (covered or detached) the animation never ends,
+                    // so the transition stalls and leaves a blank gray screen. Force-finish it if it hasn't ended after a while
+                    // (clearAnimation sends the end notification so the Fragment completes the transition)
                     try {
                         view.postDelayed({
                             try {
@@ -205,7 +205,7 @@ internal class ScreenTransitions(private val config: () -> StackConfig?) {
         null
     }
 
-    /** 우리 애니메이션 (Fragment 가 AnimationSet 으로 한 번 감싸기도 한다) */
+    /** Our animation (the Fragment sometimes wraps it once in an AnimationSet) */
     private fun isOurs(anim: Animation): Boolean =
         anim is PoseAnimation || (anim is AnimationSet && anim.animations.any { it is PoseAnimation })
 
