@@ -1,0 +1,33 @@
+--------- beginning of main
+12-20 03:56:47.696  5093  6181 I ShizukuPerms: pm grant 'com.discord' 'android.permission.CAMERA' -> 0 
+12-20 03:56:47.741  5093  6181 I ShizukuPerms: pm grant 'com.discord' 'android.permission.POST_NOTIFICATIONS' -> 0 
+12-20 03:56:47.778  5093  6181 I ShizukuPerms: appops set 'com.discord' SYSTEM_ALERT_WINDOW allow -> 0 
+12-20 03:56:47.806  5093  6181 I ShizukuPerms: pm grant 'com.discord' 'android.permission.READ_LOGS' -> 0 
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: pm grant 'com.discord' 'com.example.UNKNOWN_PERMISSION' -> 255 Exception occurred while executing 'grant':
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: java.lang.IllegalArgumentException: Unknown permission: com.example.UNKNOWN_PERMISSION
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.server.pm.permission.PermissionManagerServiceImpl.grantRuntimePermissionInternal(PermissionManagerServiceImpl.java:1380)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.server.pm.permission.PermissionManagerServiceImpl.grantRuntimePermission(PermissionManagerServiceImpl.java:1337)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.server.pm.permission.PermissionManagerService.grantRuntimePermission(PermissionManagerService.java:551)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at android.permission.PermissionManager.grantRuntimePermission(PermissionManager.java:609)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.server.pm.PackageManagerShellCommand.runGrantRevokePermission(PackageManagerShellCommand.java:2672)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.server.pm.PackageManagerShellCommand.onCommand(PackageManagerShellCommand.java:291)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.modules.utils.BasicShellCommandHandler.exec(BasicShellCommandHandler.java:97)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at android.os.ShellCommand.exec(ShellCommand.java:38)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.server.pm.PackageManagerService$IPackageManagerImpl.onShellCommand(PackageManagerService.java:6350)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at android.os.Binder.shellCommand(Binder.java:1068)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at android.os.Binder.onTransact(Binder.java:888)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at android.content.pm.IPackageManager$Stub.onTransact(IPackageManager.java:4352)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at com.android.server.pm.PackageManagerService$IPackageManagerImpl.onTransact(PackageManagerService.java:6334)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at android.os.Binder.execTransactInternal(Binder.java:1344)
+12-20 03:56:47.875  5093  6181 I ShizukuPerms: 	at android.os.Binder.execTransact(Binder.java:1275)
+12-20 03:56:47.913  5093  6181 I ShizukuPerms: dumpsys deviceidle whitelist +'com.discord' -> 0 Added: com.discord
+12-20 03:56:47.942  5093  6181 I ShizukuPerms: appops set 'com.discord' MANAGE_EXTERNAL_STORAGE allow -> 0 
+12-20 03:56:47.970  5093  6181 I ShizukuPerms: appops set 'com.discord' REQUEST_INSTALL_PACKAGES allow -> 0 
+12-20 03:56:47.995  5093  6181 I ShizukuPerms: appops set 'com.discord' WRITE_SETTINGS allow -> 0 
+12-20 03:56:48.022  5093  6181 I ShizukuPerms: appops set 'com.discord' GET_USAGE_STATS allow -> 0 
+12-20 03:56:48.040  5093  6181 I ShizukuPerms: appops set 'com.discord' SCHEDULE_EXACT_ALARM allow -> 0 
+12-20 03:56:48.060  5093  6181 I ShizukuPerms: appops set 'com.discord' MANAGE_MEDIA allow -> 0 
+12-20 03:56:48.085  5093  6181 I ShizukuPerms: appops set 'com.discord' USE_FULL_SCREEN_INTENT allow -> 0 
+12-20 03:56:48.105  5093  6181 I ShizukuPerms: appops set 'com.discord' TURN_SCREEN_ON allow -> 0 
+12-20 03:56:48.124  5093  6181 I ShizukuPerms: appops set 'com.discord' AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore -> 0 
+12-20 03:56:48.139  5093  6181 I ShizukuPerms: cmd notification allow_dnd 'com.discord' -> 0 

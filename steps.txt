@@ -1,0 +1,54 @@
+screen 320 x 640
+== install
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+Performing Streamed Install
+Success
+== start Shizuku
+/data/app/~~SSK2kerRiZPUHYWht6l-9Q==/com.hamondev.shevery-NIWGmLdky7u22ItkOad9Uw==:
+base.apk
+lib
+oat
+
+/data/app/~~SSK2kerRiZPUHYWht6l-9Q==/com.hamondev.shevery-NIWGmLdky7u22ItkOad9Uw==/lib:
+x86_64
+
+/data/app/~~SSK2kerRiZPUHYWht6l-9Q==/com.hamondev.shevery-NIWGmLdky7u22ItkOad9Uw==/lib/x86_64:
+libadb.so
+libandroid-shmem.so
+libandroidx.graphics.path.so
+libproot-loader.so
+libproot.so
+librish.so
+libshizuku.so
+libtalloc-2.so
+libtermux.so
+ls: oat: Permission denied
+info: starter begin
+info: killing old process...
+info: apk path is /data/app/~~SSK2kerRiZPUHYWht6l-9Q==/com.hamondev.shevery-NIWGmLdky7u22ItkOad9Uw==/base.apk
+info: starting server...
+info: shizuku_server pid is 3935
+info: shizuku_starter exit with 0
+u0_a192       3311   337   14101728 139468 0                   0 S com.hamondev.shevery
+shell         3934     1   10784264   1636 do_wait             0 S libshizuku.so
+shell         3935  3934   13368100 148732 do_epoll_wait       0 S shizuku_server
+shell         3934     1   10784264   1640 do_wait             0 S libshizuku.so
+shell         3935  3934   13368100 148732 do_epoll_wait       0 S shizuku_server
+== home screen has no icon
+== open from the shell (not Discord)
+== open with a faked referrer
+== open from fake Discord
+== allow Shizuku
+== tap '(?i)^allow shizuku$' at 76 158
+== tap '(?i)^(allow all the time|allow|always allow|grant)$' at 160 371
+== grant all
+== tap '(?i)^grant all$' at 90 156
+== all groups are shown
+== turn camera off with its switch
+== back to Discord
+== tap '(?i)^back$' at 230 156
+    topResumedActivity=ActivityRecord{92ddbb8 u0 com.discord/.main.MainActivity t12}
+  ResumedActivity: ActivityRecord{92ddbb8 u0 com.discord/.main.MainActivity t12}
