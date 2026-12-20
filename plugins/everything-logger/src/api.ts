@@ -4,18 +4,14 @@ import { withProps } from '@valenced/modules/finders/filters'
 /** Also finds Discord modules that haven't loaded yet */
 export function findMod(...props: string[]): any {
 	try {
-		const a = (
-			lookupModule(withProps(...(props as [string])) as any) as any
-		)?.[0]
+		const a = lookupModule(withProps(...(props as [string])))?.[0]
 		if (a) return a
 	} catch {}
 	try {
-		return (
-			(lookupModule as any)(withProps(...(props as [string])) as any, {
-				uninitialized: true,
-				initialize: true,
-			}) as any
-		)?.[0]
+		return lookupModule(withProps(...(props as [string])), {
+			uninitialized: true,
+			initialize: true,
+		})?.[0]
 	} catch {}
 }
 

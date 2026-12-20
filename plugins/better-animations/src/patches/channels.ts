@@ -97,7 +97,7 @@ function run(value: Animated.Value, to: number, m: ModuleSettings, delay = 0) {
 					toValue: to,
 					...springFor(m.duration, 0.7),
 					useNativeDriver: true,
-				} as any)
+				})
 			: Animated.timing(value, {
 					toValue: to,
 					duration: m.duration,
@@ -120,7 +120,7 @@ function ChannelRow({
 	guildId?: string
 	selected: boolean
 	index: number
-	children: any
+	children?: any
 }) {
 	const [state] = useState(() => {
 		const enter = !!active('channelList') && justExpanded(parent)
@@ -172,7 +172,7 @@ export function patchChannelRows(
 	const done = new Set<any>()
 	cleanup(
 		getModules(
-			withProps('renderChannelListItem', 'getChannelListItemSize') as any,
+			withProps('renderChannelListItem', 'getChannelListItemSize'),
 			(mod: any) => {
 				if (!mod || done.has(mod)) return
 				done.add(mod)
@@ -217,7 +217,7 @@ export function patchChannelRows(
 					),
 				)
 			},
-			{ max: 3 } as any,
-		) as any,
+			{ max: 3 },
+		),
 	)
 }

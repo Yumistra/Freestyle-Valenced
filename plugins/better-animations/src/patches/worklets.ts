@@ -77,7 +77,7 @@ export function makeWorklet(code: string, closure: Record<string, unknown>) {
 	const entry = c
 	// It may also be called once as is on the JS thread, so the same code runs with this.__closure
 	const fn: any = function (this: unknown) {
-		return entry.impl.apply({ __closure: closure }, arguments as any)
+		return entry.impl.apply({ __closure: closure }, arguments)
 	}
 	fn.__closure = closure
 	fn.__initData = entry.initData
@@ -645,7 +645,7 @@ export function swapWorklet(updater: any) {
 		ba = { ...ba, dim: backdropDim() }
 		status.backdrops++
 	}
-	;(status as any)[COUNTER[kind]]++
+	status[COUNTER[kind]]++
 	return makeWorklet(CODE_OF[kind], {
 		...closure,
 		BA_withTiming: reaTiming,
@@ -663,7 +663,7 @@ function pickAnimationFn(
 	name: 'withTiming' | 'withSpring',
 ): [any, boolean] | undefined {
 	let fallback: any
-	for (const [mod] of lookupModules(withProps(name) as any) as any) {
+	for (const [mod] of lookupModules(withProps(name))) {
 		const fn = mod?.[name]
 		const code = fn?.__initData?.code
 		if (typeof fn !== 'function' || typeof code !== 'string') continue
@@ -674,9 +674,7 @@ function pickAnimationFn(
 }
 
 function findReanimated() {
-	for (const [mod] of lookupModules(
-		withProps('useAnimatedStyle', 'Easing') as any,
-	) as any) {
+	for (const [mod] of lookupModules(withProps('useAnimatedStyle', 'Easing'))) {
 		if (mod?.Easing?.linear?.__workletHash !== undefined) return mod
 	}
 }
@@ -711,7 +709,7 @@ export function patchMediaTiming(
 	// Which photo was tapped to open it
 	cleanup(
 		getModules(
-			withProps('openMediaModal') as any,
+			withProps('openMediaModal'),
 			(mod: any) => {
 				if (typeof mod?.openMediaModal !== 'function') return
 				cleanup(
@@ -731,8 +729,8 @@ export function patchMediaTiming(
 					),
 				)
 			},
-			{ max: 1 } as any,
-		) as any,
+			{ max: 1 },
+		),
 	)
 	// Remember the index while drawing a single photo (useAnimatedStyle → swapMedia is called inside it)
 	cleanup(
@@ -753,12 +751,12 @@ export function patchMediaTiming(
 			cleanup(
 				beforeJSX(Orig, (args: any[]) => [Wrapped, ...args.slice(1)] as any),
 			)
-		}) as any,
+		}),
 	)
 	const done = new Set<any>()
 	cleanup(
 		getModules(
-			withProps('withTiming') as any,
+			withProps('withTiming'),
 			(mod: any) => {
 				if (!mod || done.has(mod)) return
 				const desc = Object.getOwnPropertyDescriptor(mod, 'withTiming')
@@ -810,15 +808,15 @@ export function patchMediaTiming(
 					),
 				)
 			},
-			{ max: 10 } as any,
-		) as any,
+			{ max: 10 },
+		),
 	)
 	// Close: Discord pushes it down/up with withSpring and then calls handleClose.
 	// With our effect, instead run progress back 1 → 0 (our worklet draws the exit) and close with the same callback when done
 	const doneSpring = new Set<any>()
 	cleanup(
 		getModules(
-			withProps('withSpring') as any,
+			withProps('withSpring'),
 			(mod: any) => {
 				if (!mod || doneSpring.has(mod)) return
 				const desc = Object.getOwnPropertyDescriptor(mod, 'withSpring')
@@ -887,8 +885,8 @@ export function patchMediaTiming(
 					),
 				)
 			},
-			{ max: 10 } as any,
-		) as any,
+			{ max: 10 },
+		),
 	)
 }
 
@@ -924,8 +922,8 @@ export function patchWorklets(cleanup: (...fns: Array<() => unknown>) => void) {
 		)
 	}
 	cleanup(
-		getModules(withProps('useAnimatedStyle') as any, (mod: any) => patch(mod), {
+		getModules(withProps('useAnimatedStyle'), (mod: any) => patch(mod), {
 			max: 20,
-		} as any) as any,
+		}),
 	)
 }

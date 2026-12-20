@@ -3,7 +3,7 @@ import { Clipboard } from '@valenced/externals/react-native-clipboard'
 import { Design } from '@valenced/discord/design'
 import { callNativeMethod } from '@valenced/modules/native'
 import { getModuleWithImportedPath } from '@valenced/discord/utils/modules/finders'
-import { after, instead } from '@valenced/patcher'
+import { instead } from '@valenced/patcher'
 import { cloneElement, createElement, useState } from 'react'
 import { ScrollView } from 'react-native'
 
@@ -155,18 +155,23 @@ function ensurePatched() {
 					return
 				}
 				cleanup(
-					after(spot[0], spot[1], (args: any[], out: any) => {
-						try {
-							const size = sizes()[t.key]
-							if (!size) return out
-							const n = resize(out, size, t.name?.(args?.[0]))
-							if (n) rnStatus[short] = `patched, ${(hits += n)} changed`
-							else if (!hits) rnStatus[short] = 'patched, no text found'
-						} catch (e: any) {
-							rnStatus[short] = `error: ${e?.message ?? e}`
-						}
-						return out
-					}),
+					instead(
+						spot[0],
+						spot[1],
+						function (this: any, args: any[], orig: any) {
+							const out = orig.apply(this, args)
+							try {
+								const size = sizes()[t.key]
+								if (!size) return out
+								const n = resize(out, size, t.name?.(args?.[0]))
+								if (n) rnStatus[short] = `patched, ${(hits += n)} changed`
+								else if (!hits) rnStatus[short] = 'patched, no text found'
+							} catch (e: any) {
+								rnStatus[short] = `error: ${e?.message ?? e}`
+							}
+							return out
+						},
+					),
 				)
 				rnStatus[short] = 'patched'
 			}) as any,
@@ -199,7 +204,8 @@ function patchNameType(type: any, cleanup: (...f: any[]) => void) {
 	patchedNameTypes.add(type)
 	if (!spot) return false
 	cleanup(
-		after(spot[0], spot[1], (args: any[], out: any) => {
+		instead(spot[0], spot[1], function (this: any, args: any[], orig: any) {
+			const out = orig.apply(this, args)
 			const size = args?.[0]?.[SIZE_PROP]
 			if (size) {
 				try {

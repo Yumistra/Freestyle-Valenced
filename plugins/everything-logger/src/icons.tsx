@@ -7,8 +7,8 @@ import { lookupGeneratedIconComponent } from '@valenced/utils/discord'
  * Falls back to the old image icon if there's no new icon with that name.
  */
 export function rowIcon(name: string) {
-	const C: any = lookupGeneratedIconComponent(name as any)
-	const TI = (Design as any)?.TableRow?.Icon
+	const C: any = lookupGeneratedIconComponent(name)
+	const TI = Design?.TableRow?.Icon
 	if (C && TI) return <TI IconComponent={C} />
 	if (C) return <C size="md" />
 	return <TableRowAssetIcon name={name} />
@@ -16,4 +16,4 @@ export function rowIcon(name: string) {
 
 /** Icon component (when passing size and color directly) */
 export const iconComponent = (name: string): any =>
-	lookupGeneratedIconComponent(name as any)
+	lookupGeneratedIconComponent(name)

@@ -48,8 +48,8 @@ export default plugin({
 		tryPatch('press', patchPress)
 		tryPatch('noAnimations', () => patchNoAnimations(cleanup))
 		// Native code reads the settings file directly for message animations
-		cleanup(onSettingsChange(() => syncNative()) as any)
+		cleanup(onSettingsChange(() => syncNative()))
 		syncNative().then(() => pingNative())
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

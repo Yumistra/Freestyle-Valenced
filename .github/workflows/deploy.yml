@@ -44,6 +44,7 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
       - run: npm install --no-audit --no-fund
+      - run: npm run lint:types
       - run: npm run build
       - run: npm run package -- --base-url "${{ steps.pages.outputs.base_url }}"
       - uses: actions/upload-pages-artifact@v3

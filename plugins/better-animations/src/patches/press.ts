@@ -51,7 +51,7 @@ function run(p: Animated.Value, to: number) {
 			: Animated.timing(p, {
 					toValue: to,
 					duration: m.duration,
-					easing: easingFrom(Easing, m.easing as any),
+					easing: easingFrom(Easing, m.easing),
 					useNativeDriver: true,
 				})
 	cfg.start()
@@ -61,7 +61,7 @@ const PressAnim = forwardRef(function BetterAnimationsPressable(
 	props: any,
 	ref: any,
 ) {
-	const p = useRef<Animated.Value>(null as any)
+	const p = useRef<Animated.Value>(null)
 	if (!p.current) p.current = new Animated.Value(0)
 	const [size, setSize] = useState(0)
 	const [pressed, setPressed] = useState(false)

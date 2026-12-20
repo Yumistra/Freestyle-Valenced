@@ -49,7 +49,7 @@ export function pruneEvents() {
 	const limit = Date.now() - keepMs()
 	// Also clear old leftover hidden channel records
 	const keep = all.filter(
-		e => e.at >= limit && !(e.k === 'c' && hiddenName((e as any).name)),
+		e => e.at >= limit && !(e.k === 'c' && hiddenName(e.name)),
 	)
 	if (keep.length !== all.length) {
 		all.splice(0, all.length, ...keep)
@@ -476,12 +476,12 @@ export function checkUser(u: any, activities?: any[]) {
 	for (const field of ['username', 'name', 'avatar', 'status'] as const) {
 		const v = now[field]
 		if (v === undefined) continue
-		const old = (before as any)[field]
+		const old = before[field]
 		if (old !== undefined && old !== v) {
 			mergeProfile(id, field, old, v)
 			any = true
 		}
-		;(before as any)[field] = v
+		before[field] = v
 	}
 	if (!any) save()
 }

@@ -31,7 +31,7 @@ const toast = (text: string) => {
 
 function enumValue(name: string, key: string, fallback: any) {
 	try {
-		const [mod] = lookupModule(withProps(name) as any) as any
+		const [mod] = lookupModule(withProps(name))
 		return mod?.[name]?.[key] ?? fallback
 	} catch {
 		return fallback
@@ -41,7 +41,7 @@ function enumValue(name: string, key: string, fallback: any) {
 let bot: any
 /** A message only I can see (like Clyde) */
 function sendEphemeral(channelId: string, content: string) {
-	bot ??= (lookupModule(withProps('sendBotMessage') as any) as any)?.[0]
+	bot ??= lookupModule(withProps('sendBotMessage'))?.[0]
 	if (typeof bot?.sendBotMessage !== 'function') {
 		toast(content.slice(0, 200))
 		return
@@ -101,9 +101,7 @@ function chunks(text: string, max = MAX): string[] {
 let sender: any
 const SUPPRESS_EMBEDS = 1 << 2
 function sendMessage(channelId: string, content: string) {
-	sender ??= (
-		lookupModule(withProps('sendMessage', 'receiveMessage') as any) as any
-	)?.[0]
+	sender ??= lookupModule(withProps('sendMessage', 'receiveMessage'))?.[0]
 	// No mention pings, and no previews if there are links
 	const options: any = { allowedMentions: { parse: [], replied_user: false } }
 	if (/\]\(https?:/.test(content)) options.flags = SUPPRESS_EMBEDS
@@ -231,18 +229,15 @@ async function installedPlugins(): Promise<Info[]> {
 		}
 	} catch {}
 	const list: any[] =
-		unwrap(await (callNativeMethod as any)(`${NS}.plugins.list`, [])) ?? []
+		unwrap(await callNativeMethod(`${NS}.plugins.list`, [])) ?? []
 	let states: any = {}
 	let active = 'default'
 	try {
 		states =
-			unwrap(
-				await (callNativeMethod as any)(`${NS}.plugins.states.read`, []),
-			) ?? {}
+			unwrap(await callNativeMethod(`${NS}.plugins.states.read`, [])) ?? {}
 		active =
-			unwrap(
-				await (callNativeMethod as any)(`${NS}.plugins.states.getSlots`, []),
-			)?.active ?? active
+			unwrap(await callNativeMethod(`${NS}.plugins.states.getSlots`, []))
+				?.active ?? active
 	} catch {}
 	return list
 		.filter(p => p?.manifest?.id && !p.internal)
@@ -268,8 +263,7 @@ async function repoNames(): Promise<Map<string, string>> {
 	const map = new Map<string, string>()
 	try {
 		const repos: any[] =
-			unwrap(await (callNativeMethod as any)(`${NS}.plugins.repos.list`, [])) ??
-			[]
+			unwrap(await callNativeMethod(`${NS}.plugins.repos.list`, [])) ?? []
 		for (const r of repos) if (r?.url) map.set(r.url, r.name || safeHost(r.url))
 	} catch {}
 	return map
@@ -369,10 +363,9 @@ function safe<T>(fn: () => T): T | undefined {
 }
 
 async function debugText(detailed = false) {
-	const P: any = (ReactNative as any).Platform?.constants ?? {}
-	const client: any =
-		safe(() => (ClientInfoModule as any).getConstants?.()) ?? {}
-	const device: any = safe(() => (DeviceModule as any).getConstants?.()) ?? {}
+	const P: any = ReactNative.Platform?.constants ?? {}
+	const client: any = safe(() => ClientInfoModule.getConstants?.()) ?? {}
+	const device: any = safe(() => DeviceModule.getConstants?.()) ?? {}
 	const bridge: any = safe(() => getBridgeInfo())
 	const hermes: any =
 		safe(() => (globalThis as any).HermesInternal?.getRuntimeProperties?.()) ??
@@ -383,7 +376,7 @@ async function debugText(detailed = false) {
 		`**${MOD} Debug Info**`,
 		`> **${MOD}:** ${bridge ? `${bridge.name} (${bridge.version})` : 'unknown'}`,
 		`> **Discord:** ${client.Version ?? '?'} (${client.Build ?? '?'})${client.ReleaseChannel ? `, ${client.ReleaseChannel}` : ''}`,
-		`> **React:** ${(React as any).version ?? '?'}`,
+		`> **React:** ${(React).version ?? '?'}`,
 		`> **React Native:** ${rn ? `${rn.major}.${rn.minor}.${rn.patch}${rn.prerelease ? `-${rn.prerelease}` : ''}` : '?'}`,
 		`> **Hermes:** ${hermes['OSS Release Version'] ?? hermes.Build ?? '?'} (bytecode ${hermes['Bytecode Version'] ?? '?'})`,
 		`> **System:** ${os} ${P.Release ?? device.systemVersion ?? ReactNative.Platform.Version}${os === 'Android' ? ` (SDK ${ReactNative.Platform.Version})` : ''}`,
@@ -400,7 +393,7 @@ async function debugText(detailed = false) {
 	const plugins = await safe(() => installedPlugins())?.catch?.(() => undefined)
 	// performance.now() counts from device boot, so subtract the bundle start time (__BUNDLE_START_TIME__)
 	const up = safe(() => {
-		const now = (globalThis as any).performance?.now?.()
+		const now = globalThis.performance?.now?.()
 		const start = (globalThis as any).__BUNDLE_START_TIME__
 		return typeof now === 'number' && typeof start === 'number' && now >= start
 			? now - start
@@ -485,7 +478,7 @@ function inspect(
 		try {
 			v = o[k]
 		} catch (e) {
-			v = `[Getter threw: ${(e as any)?.message ?? e}]`
+			v = `[Getter threw: ${(e)?.message ?? e}]`
 		}
 		return `${/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k)}: ${inspect(v, depth + 1, seen)}`
 	})
@@ -516,7 +509,7 @@ function compile(code: string) {
 }
 
 const findByProps = (...props: string[]) =>
-	(lookupModule(withProps(...(props as [string])) as any) as any)?.[0]
+	lookupModule(withProps(...(props as [string])))?.[0]
 
 async function evaluate(code: string, ctx: any, awaitResult: boolean) {
 	const started = Date.now()
@@ -648,7 +641,7 @@ function makeCommands() {
 export default plugin({
 	start({ cleanup }: any) {
 		cleanup(
-			getModules(withProps('getBuiltInCommands') as any, (mod: any) => {
+			getModules(withProps('getBuiltInCommands'), (mod: any) => {
 				cleanup(
 					instead(
 						mod,
@@ -671,7 +664,7 @@ export default plugin({
 						},
 					),
 				)
-			}) as any,
+			}),
 		)
 	},
-} as any)
+})

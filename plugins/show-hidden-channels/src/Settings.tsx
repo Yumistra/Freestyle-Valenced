@@ -18,7 +18,7 @@ export default function SettingsPage({ api }: { api?: any }) {
 		TableRadioRow,
 		TextInput,
 		Button,
-	} = Design as any
+	} = Design
 	const [name, setName] = useState(s.name)
 
 	return (
@@ -68,7 +68,7 @@ export default function SettingsPage({ api }: { api?: any }) {
 							Clipboard.setString(report())
 							ToastActionCreators.open(
 								`show-hidden-channels-log-${Date.now()}`,
-								{ text: 'Copied' } as any,
+								{ text: 'Copied' },
 							)
 						} catch {}
 					}}

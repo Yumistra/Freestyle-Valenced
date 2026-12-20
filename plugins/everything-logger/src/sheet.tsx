@@ -25,10 +25,10 @@ type El = {
 }
 
 function icon(name: string) {
-	const { ActionSheetRow } = Design as any
+	const { ActionSheetRow } = Design
 	const C =
-		lookupGeneratedIconComponent(name as any) ??
-		lookupGeneratedIconComponent('TrashIcon' as any)
+		lookupGeneratedIconComponent(name) ??
+		lookupGeneratedIconComponent('TrashIcon')
 	return <ActionSheetRow.Icon IconComponent={C} />
 }
 
@@ -40,7 +40,7 @@ function done() {
 
 /** Add or remove the author from the blacklist */
 function FilterRow({ author }: { author?: any }) {
-	const { ActionSheetRow } = Design as any
+	const { ActionSheetRow } = Design
 	const uid = author?.id ? String(author.id) : undefined
 	if (!uid) return null
 	const blocked = inList('block', uid)
@@ -61,7 +61,7 @@ function FilterRow({ author }: { author?: any }) {
 
 function Actions({ id, author }: { id: string; author?: any; key?: string }) {
 	const e = logs()[id]
-	const { ActionSheetRow } = Design as any
+	const { ActionSheetRow } = Design
 	if (!e || e.h || (!e.d && !e.e?.length))
 		return (
 			<ActionSheetRow.Group>
@@ -106,7 +106,7 @@ function findSheet(node: unknown): El | undefined {
 	if (!el.props) return
 	let AS: unknown
 	try {
-		AS = (Design as any).ActionSheet
+		AS = Design.ActionSheet
 	} catch {}
 	if ((AS && el.type === AS) || 'showGradient' in el.props) return el
 	return findSheet(el.props.children)
@@ -115,7 +115,7 @@ function findSheet(node: unknown): El | undefined {
 export function patchSheet(cleanup: (...f: Array<() => void>) => void) {
 	cleanup(
 		getModules(
-			withName('LongPressMessageActionSheet') as any,
+			withName('LongPressMessageActionSheet'),
 			(mod: any) => {
 				if (typeof mod?.default !== 'function') return
 				cleanup(
@@ -149,7 +149,7 @@ export function patchSheet(cleanup: (...f: Array<() => void>) => void) {
 					),
 				)
 			},
-			{ returnNamespace: true } as any,
-		) as any,
+			{ returnNamespace: true },
+		),
 	)
 }

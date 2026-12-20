@@ -91,8 +91,8 @@ function stickers(): any {
 	const S: any = Stores
 	if (S.StickersStore?.getStickerById) return S.StickersStore
 	try {
-		stickerStore ??= (
-			lookupModule(withProps('getStickerById', 'getStickerPack') as any) as any
+		stickerStore ??= lookupModule(
+			withProps('getStickerById', 'getStickerPack'),
 		)?.[0]
 	} catch {}
 	return stickerStore
@@ -118,9 +118,7 @@ function canSend(id: string, channelId: string): boolean {
 	const channel = S.ChannelStore?.getChannel?.(channelId)
 	const user = S.UserStore?.getCurrentUser?.()
 	try {
-		sendability ??= (
-			lookupModule(withProps('isSendableSticker') as any) as any
-		)?.[0]
+		sendability ??= lookupModule(withProps('isSendableSticker'))?.[0]
 		if (
 			sticker &&
 			channel &&
@@ -234,52 +232,45 @@ export default plugin({
 		const done = new WeakSet<object>()
 		const waved = new WeakSet<object>()
 		cleanup(
-			getModules(withProps('sendGreetMessage') as any, (mod: any) => {
+			getModules(withProps('sendGreetMessage'), (mod: any) => {
 				if (typeof mod?.sendGreetMessage !== 'function' || done.has(mod)) return
 				done.add(mod)
 				cleanup(instead(mod, 'sendGreetMessage', greet))
-			}) as any,
+			}),
 			// The "wave" button on the DM start screen sends the wave sticker with sendStickers, not sendGreetMessage
-			getModules(
-				withProps('sendStickers', 'sendMessage') as any,
-				(mod: any) => {
-					if (typeof mod?.sendStickers !== 'function' || waved.has(mod)) return
-					waved.add(mod)
-					if (typeof mod.sendMessage === 'function' && !actions) actions = mod
-					cleanup(
-						instead(
-							mod,
-							'sendStickers',
-							function (
-								this: unknown,
-								args: any[],
-								orig: (...a: any[]) => any,
-							) {
-								try {
-									const [channelId, ids, , options] = args
-									if (
-										settings().enabled &&
-										typeof channelId === 'string' &&
-										isWave(ids, options) &&
-										send(channelId, undefined)
-									)
-										return Promise.resolve()
-								} catch {}
-								return orig.apply(this, args)
-							},
-						),
-					)
-				},
-			) as any,
+			getModules(withProps('sendStickers', 'sendMessage'), (mod: any) => {
+				if (typeof mod?.sendStickers !== 'function' || waved.has(mod)) return
+				waved.add(mod)
+				if (typeof mod.sendMessage === 'function' && !actions) actions = mod
+				cleanup(
+					instead(
+						mod,
+						'sendStickers',
+						function (this: unknown, args: any[], orig: (...a: any[]) => any) {
+							try {
+								const [channelId, ids, , options] = args
+								if (
+									settings().enabled &&
+									typeof channelId === 'string' &&
+									isWave(ids, options) &&
+									send(channelId, undefined)
+								)
+									return Promise.resolve()
+							} catch {}
+							return orig.apply(this, args)
+						},
+					),
+				)
+			}),
 			// The send function is only located (not intercepted on every send)
 			getModules(
-				withProps('sendMessage', 'deleteMessage') as any,
+				withProps('sendMessage', 'deleteMessage'),
 				(mod: any) => {
 					if (typeof mod?.sendMessage === 'function' && !actions) actions = mod
 				},
-				{ max: 1 } as any,
-			) as any,
+				{ max: 1 },
+			),
 		)
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

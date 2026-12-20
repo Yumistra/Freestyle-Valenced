@@ -98,7 +98,7 @@ export function mergeData(data: any): number {
 
 /** Pick a file (Discord's built-in document picker) → merge */
 export async function importLogs(): Promise<number> {
-	const picker: any = (NativeModules as any)?.RNDocumentPicker
+	const picker: any = NativeModules?.RNDocumentPicker
 	if (typeof picker?.pick !== 'function') throw new Error('No file picker')
 	const res: any = await picker.pick({
 		type: ['*/*'],

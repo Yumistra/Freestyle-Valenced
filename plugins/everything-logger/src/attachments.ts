@@ -10,7 +10,7 @@ import { MAX_FILE_BYTES } from './store'
  */
 
 const DIR = 'message-logger'
-const fm = () => FileModule as any
+const fm = () => FileModule
 
 function docsDir(): string | undefined {
 	try {

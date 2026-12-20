@@ -49,9 +49,9 @@ const settings = (): Settings => ({ ...DEFAULTS, ...(storage?.cache ?? {}) })
 /** Chat message draft (DraftType.ChannelMessage) */
 const CHANNEL_MESSAGE = 0
 
-const find = (...props: string[]): any => {
+const find = (prop: string, ...props: string[]): any => {
 	try {
-		return (lookupModule(withProps(...props) as any) as any)?.[0]
+		return lookupModule(withProps(prop, ...props))[0]
 	} catch {}
 }
 
@@ -127,7 +127,7 @@ function SettingsPage({ api }: { api?: any }) {
 		TableSwitchRow,
 		TableRadioGroup,
 		TableRadioRow,
-	} = Design as any
+	} = Design
 	const set = (patch: Partial<Settings>) =>
 		storage?.set({ ...settings(), ...patch }, true)
 	return (
@@ -462,83 +462,78 @@ export default plugin({
 		cleanup(() => clearAllPending())
 		const done = new WeakSet<object>()
 		cleanup(
-			getModules(
-				withProps('sendStickers', 'sendMessage') as any,
-				(mod: any) => {
-					if (done.has(mod)) return
-					done.add(mod)
-					actions ??= mod
-					if (typeof mod.sendStickers === 'function')
-						cleanup(
-							instead(
-								mod,
-								'sendStickers',
-								function (
-									this: unknown,
-									args: any[],
-									orig: (...a: any[]) => any,
-								) {
-									try {
-										const [channelId, stickerIds, content, options] = args
-										// When a sticker is picked, Discord calls sendStickers with the input text and then clears the input
-										if (
-											typeof channelId === 'string' &&
-											Array.isArray(stickerIds) &&
-											!ours(options) &&
-											!isWave(stickerIds, options) &&
-											settings().enabled
-										) {
-											seenPath.last = 'sendStickers'
-											const s = settings()
-											if (s.mode === 'wait') {
-												// Return the text to the input and only stage the sticker
-												const text =
-													draftOf(channelId) ||
-													(typeof content === 'string'
-														? content
-														: String(content?.content ?? ''))
-												// Next Discord clears the input (clearText) and closes the picker (dismissKeyboard). Block it this once
-												blockIme()
-												const held = s.keepOpen && holdInput(channelId)
-												const r = onPick(
-													channelId,
-													stickerIds.map(String),
-													options,
-													held,
-												)
-												if (text.trim()) restoreText(channelId, text, held)
-												if (r) return r
-											} else {
-												// Send right away: Discord already included the text, so only add the attached files
-												const all = s.files ? uploadsOf(channelId) : []
-												const { rest: files, ids: more } = splitFakes(all)
-												if (files.length || more.length) {
-													const next = [...args]
-													next[1] = [...stickerIds.map(String), ...more]
-														.filter((x, i, a) => a.indexOf(x) === i)
-														.slice(0, 3)
-													const o: any = { ...(options ?? {}), [OURS]: true }
-													if (files.length) o.attachmentsToUpload = files
-													next[3] = o
-													clearUploads(channelId)
-													return orig.apply(this, next)
-												}
+			getModules(withProps('sendStickers', 'sendMessage'), (mod: any) => {
+				if (done.has(mod)) return
+				done.add(mod)
+				actions ??= mod
+				if (typeof mod.sendStickers === 'function')
+					cleanup(
+						instead(
+							mod,
+							'sendStickers',
+							function (
+								this: unknown,
+								args: any[],
+								orig: (...a: any[]) => any,
+							) {
+								try {
+									const [channelId, stickerIds, content, options] = args
+									// When a sticker is picked, Discord calls sendStickers with the input text and then clears the input
+									if (
+										typeof channelId === 'string' &&
+										Array.isArray(stickerIds) &&
+										!ours(options) &&
+										!isWave(stickerIds, options) &&
+										settings().enabled
+									) {
+										seenPath.last = 'sendStickers'
+										const s = settings()
+										if (s.mode === 'wait') {
+											// Return the text to the input and only stage the sticker
+											const text =
+												draftOf(channelId) ||
+												(typeof content === 'string'
+													? content
+													: String(content?.content ?? ''))
+											// Next Discord clears the input (clearText) and closes the picker (dismissKeyboard). Block it this once
+											blockIme()
+											const held = s.keepOpen && holdInput(channelId)
+											const r = onPick(
+												channelId,
+												stickerIds.map(String),
+												options,
+												held,
+											)
+											if (text.trim()) restoreText(channelId, text, held)
+											if (r) return r
+										} else {
+											// Send right away: Discord already included the text, so only add the attached files
+											const all = s.files ? uploadsOf(channelId) : []
+											const { rest: files, ids: more } = splitFakes(all)
+											if (files.length || more.length) {
+												const next = [...args]
+												next[1] = [...stickerIds.map(String), ...more]
+													.filter((x, i, a) => a.indexOf(x) === i)
+													.slice(0, 3)
+												const o: any = { ...(options ?? {}), [OURS]: true }
+												if (files.length) o.attachmentsToUpload = files
+												next[3] = o
+												clearUploads(channelId)
+												return orig.apply(this, next)
 											}
 										}
-									} catch {}
-									return orig.apply(this, args)
-								},
-							),
-						)
-					// sendMessage(channel, message, wait, options), _sendMessage(channel, message, options)
-					if (typeof mod.sendMessage === 'function')
-						cleanup(instead(mod, 'sendMessage', sendHook('sendMessage', 1, 3)))
-					if (typeof mod._sendMessage === 'function')
-						cleanup(
-							instead(mod, '_sendMessage', sendHook('_sendMessage', 1, 2)),
-						)
-				},
-			) as any,
+									}
+								} catch {}
+								return orig.apply(this, args)
+							},
+						),
+					)
+				// sendMessage(channel, message, wait, options), _sendMessage(channel, message, options)
+				if (typeof mod.sendMessage === 'function')
+					cleanup(instead(mod, 'sendMessage', sendHook('sendMessage', 1, 3)))
+				if (typeof mod._sendMessage === 'function')
+					cleanup(instead(mod, '_sendMessage', sendHook('_sendMessage', 1, 2)))
+			}),
 		)
 		// Chat input utilities (ChatInputUtils): skip keyboard dismissal at the moment a sticker is picked
 		cleanup(
@@ -553,7 +548,7 @@ export default plugin({
 					'dismissKeyboard',
 				] as const
 			).map(name =>
-				getModules(withProps(name) as any, (mod: any) => {
+				getModules(withProps(name), (mod: any) => {
 					if (typeof mod?.[name] !== 'function') return
 					const done = (heldMods[name] ??= new WeakSet())
 					if (done.has(mod)) return
@@ -579,13 +574,13 @@ export default plugin({
 		)
 		// Discord's sticker rendering component ({ default: Sticker, getStickerAssetUrl })
 		cleanup(
-			getModules(withProps('getStickerAssetUrl') as any, (m: any) => {
+			getModules(withProps('getStickerAssetUrl'), (m: any) => {
 				if (typeof m?.default === 'function') {
 					setStickerModule(m)
 					setTrayStickerModule(m)
 				}
-			}) as any,
+			}),
 		)
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

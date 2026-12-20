@@ -17,9 +17,9 @@ export const FAKE = /swt-sticker-(\d+)/
 
 export const trayStatus = { last: '', renderer: '' }
 
-const find = (...props: string[]): any => {
+const find = (prop: string, ...props: string[]): any => {
 	try {
-		return (lookupModule(withProps(...props) as any) as any)?.[0]
+		return lookupModule(withProps(prop, ...props))[0]
 	} catch {}
 }
 
@@ -230,7 +230,7 @@ async function stickerFile(
 	const real = !!b64
 	b64 ??= placeholderPng()
 	const name = `swt-sticker-${id}.${real && gif ? 'gif' : 'png'}`
-	const path: string = await (FileModule as any).writeFile(
+	const path: string = await FileModule.writeFile(
 		'cache',
 		`sticker-with-text/${name}`,
 		b64,
@@ -312,7 +312,7 @@ export async function addToTray(
 			files: [item],
 			draftType: CHANNEL_MESSAGE,
 			allowOptimization: false,
-		} as any)
+		})
 		// Check it went into the list right away, like picking a photo
 		await new Promise(r => setTimeout(r, 50))
 		const after = uploads(channelId).length
@@ -338,7 +338,7 @@ export function removeFromTray(channelId: string, id: string): boolean {
 		channelId,
 		id: uid,
 		draftType: CHANNEL_MESSAGE,
-	} as any)
+	})
 	trayStatus.last = 'Taken off again'
 	return true
 }

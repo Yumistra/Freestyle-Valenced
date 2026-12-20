@@ -802,7 +802,7 @@ function Window({
 		left?: boolean
 	}>({ dx: 0, dy: 0, dw: 0, dh: 0 })
 	const [bar, setBar] = useState(false)
-	const barTimer = useRef<any>()
+	const barTimer = useRef<any>(undefined)
 	const winRef = useRef(win)
 	winRef.current = win
 	// Appear and disappear (both windows and bubbles)
@@ -2013,7 +2013,7 @@ function Divider() {
 	const [menu, setMenu] = useState(false)
 	const menuAnim = useRef(new Animated.Value(0)).current
 	const press = useRef(new Animated.Value(0)).current
-	const menuTimer = useRef<any>()
+	const menuTimer = useRef<any>(undefined)
 	const lastTap = useRef(0)
 	const menuOn = useRef(menu)
 	menuOn.current = menu

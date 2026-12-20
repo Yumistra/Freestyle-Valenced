@@ -246,7 +246,7 @@ function useToggle(list: List) {
 }
 
 function Check({ on }: { on: boolean }) {
-	const Icon = lookupGeneratedIconComponent('CheckmarkLargeIcon' as any) as any
+	const Icon = lookupGeneratedIconComponent('CheckmarkLargeIcon')
 	if (!on || !Icon) return null
 	return (
 		<Icon
@@ -264,7 +264,7 @@ function Check({ on }: { on: boolean }) {
  */
 const find = (...props: string[]) => {
 	try {
-		return (lookupModule(withProps(...(props as [string])) as any) as any)?.[0]
+		return lookupModule(withProps(...(props as [string])))?.[0]
 	} catch {}
 }
 let memberActions: any
@@ -326,7 +326,7 @@ function loadAllMembers(
 			if (k * 100 < total) ranges.push([k * 100, k * 100 + 99])
 		// Same request as the right-side member list (Discord receives it and sends the subscription to the server)
 		try {
-			;(Dispatcher as any).dispatch({
+			Dispatcher.dispatch({
 				type: 'GUILD_SUBSCRIPTIONS_CHANNEL',
 				guildId: gid,
 				channelId: cid,
@@ -574,7 +574,7 @@ export function registerPicker(cleanup: (...f: any[]) => void) {
 				type: 'route',
 				useTitle: () => 'Add',
 				screen: { route: PICKER_ROUTE, getComponent: () => PickerScreen },
-			} as any),
+			}),
 			() => refreshSettings(),
 		)
 		refreshSettings()
@@ -585,7 +585,7 @@ export function registerPicker(cleanup: (...f: any[]) => void) {
 export function useOpenPicker() {
 	let navigation: any
 	try {
-		navigation = (ReactNavigationNative as any)?.useNavigation?.()
+		navigation = ReactNavigationNative?.useNavigation?.()
 	} catch {}
 	return (list: List) => {
 		try {

@@ -126,7 +126,7 @@ function openChannel(channel: any) {
 }
 
 const eye = (key: string) => {
-	const Eye = lookupGeneratedIconComponent('EyeSlashIcon') as any
+	const Eye = lookupGeneratedIconComponent('EyeSlashIcon')
 	return Eye ? <Eye key={key} size="xs" color="icon-muted" /> : null
 }
 
@@ -218,7 +218,7 @@ export default plugin({
 		status['ChannelListStates.getGuild'] = 'waiting'
 		cleanup(
 			getModules(
-				withProps('computeThreadIds', 'ChannelListSections') as any,
+				withProps('computeThreadIds', 'ChannelListSections'),
 				(mod: any) => {
 					const proto = mod?.default?.prototype
 					status['ChannelListStates.getGuild'] = !!proto?.getGuild
@@ -253,13 +253,13 @@ export default plugin({
 					}
 					rebuild()
 				},
-			) as any,
+			),
 		)
 
 		// ── Name ──
 		cleanup(
 			getModules(
-				withProps('computeChannelName') as any,
+				withProps('computeChannelName'),
 				(mod: any) => {
 					// useChannelName calls computeChannelName directly within the same module, so it's patched separately (chat channel rows use it)
 					for (const key of ['computeChannelName', 'useChannelName']) {
@@ -276,8 +276,8 @@ export default plugin({
 						)
 					}
 				},
-				{ max: 5 } as any,
-			) as any,
+				{ max: 5 },
+			),
 		)
 
 		// ── Row style: dimmed + eye icon, hide unread ──
@@ -331,7 +331,7 @@ export default plugin({
 						),
 					)
 				},
-			) as any,
+			),
 		)
 
 		// Unread and mention counts (the "new" marker below the list, the server icon badge)
@@ -391,13 +391,13 @@ export default plugin({
 							),
 						)
 				},
-			) as any,
+			),
 		)
 
 		// Don't fetch messages (the server refuses)
 		cleanup(
 			getModules(
-				withProps('fetchMessages') as any,
+				withProps('fetchMessages'),
 				(mod: any) => {
 					if (typeof mod?.fetchMessages !== 'function') return
 					cleanup(
@@ -415,23 +415,23 @@ export default plugin({
 						),
 					)
 				},
-				{ max: 10 } as any,
-			) as any,
+				{ max: 10 },
+			),
 		)
 
 		// Hidden voice and stage channels open the lock screen instead of joining
 		cleanup(
 			getModules(
-				withProps('transitionToGuild') as any,
+				withProps('transitionToGuild'),
 				(mod: any) => {
 					routers.push(mod)
 				},
-				{ max: 10 } as any,
-			) as any,
+				{ max: 10 },
+			),
 		)
 		cleanup(
 			getModules(
-				withProps('selectVoiceChannel') as any,
+				withProps('selectVoiceChannel'),
 				(mod: any) => {
 					if (typeof mod?.selectVoiceChannel !== 'function') return
 					cleanup(
@@ -450,13 +450,13 @@ export default plugin({
 						),
 					)
 				},
-				{ max: 10 } as any,
-			) as any,
+				{ max: 10 },
+			),
 		)
 
 		// "Join" on a hidden voice channel makes Discord show a no-permission dialog. Like the original, show nothing
 		cleanup(
-			getModules(withProps('openAlert', 'dismissAlert') as any, (mod: any) => {
+			getModules(withProps('openAlert', 'dismissAlert'), (mod: any) => {
 				if (typeof mod?.openAlert !== 'function') return
 				cleanup(
 					instead(
@@ -483,7 +483,7 @@ export default plugin({
 						},
 					),
 				)
-			}) as any,
+			}),
 		)
 
 		// Remember the open voice channel screen's channel (used when Join is tapped)
@@ -494,7 +494,7 @@ export default plugin({
 					panelContext = mod?.default
 					status['voice panel context'] = !!panelContext
 				},
-			) as any,
+			),
 		)
 		cleanup(
 			getModuleWithImportedPath(
@@ -526,7 +526,7 @@ export default plugin({
 						),
 					)
 				},
-			) as any,
+			),
 		)
 		// No-permission dialog from tapping Join: for hidden channels, close it and open the lock screen
 		cleanup(
@@ -559,12 +559,12 @@ export default plugin({
 						),
 					)
 				},
-			) as any,
+			),
 		)
 
 		// Include hidden channels in #channel autocomplete
 		cleanup(
-			getModules(withProps('queryChannels') as any, (mod: any) => {
+			getModules(withProps('queryChannels'), (mod: any) => {
 				if (typeof mod?.queryChannels !== 'function') return
 				cleanup(
 					instead(
@@ -580,7 +580,7 @@ export default plugin({
 						},
 					),
 				)
-			}) as any,
+			}),
 		)
 
 		cleanup(
@@ -605,4 +605,4 @@ export default plugin({
 		})
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

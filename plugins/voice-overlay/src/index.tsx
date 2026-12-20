@@ -230,9 +230,9 @@ function push() {
 }
 
 // ── Events from the overlay: leave, quick chat ─────────────────────────
-const find = (...props: string[]): any => {
+const find = (prop: string, ...props: string[]): any => {
 	try {
-		return (lookupModule(withProps(...props) as any) as any)?.[0]
+		return lookupModule(withProps(prop, ...props))[0]
 	} catch {}
 }
 const myId = () => {

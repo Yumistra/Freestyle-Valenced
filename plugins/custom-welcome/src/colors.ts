@@ -4,7 +4,7 @@ import { Stores } from '@valenced/discord/flux'
 /** Reads color tokens of the current Discord theme (custom themes included) */
 function tokenColor(names: string[], fallback: string) {
 	try {
-		const t: any = (Tokens as any).default
+		const t: any = Tokens.default
 		const theme = (Stores as any).ThemeStore?.theme ?? 'dark'
 		for (const n of names) {
 			const key = t?.colors?.[n]

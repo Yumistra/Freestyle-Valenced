@@ -214,7 +214,7 @@ function SettingsPage({ api }: { api?: any }) {
 		TableRow,
 		TableRadioGroup,
 		TableRadioRow,
-	} = Design as any
+	} = Design
 	const set = (patch: Partial<Settings>) =>
 		storage?.set({ ...settings(), ...patch }, true)
 	let limit = FREE_LIMIT
@@ -290,24 +290,24 @@ export default plugin({
 	start({ cleanup, jsonStorage }: any) {
 		storage = jsonStorage
 		cleanup(
-			getModules(withProps('maxFileSize') as any, (mod: any) => {
+			getModules(withProps('maxFileSize'), (mod: any) => {
 				if (typeof mod?.maxFileSize === 'function') {
 					guildLimitFns.push(mod.maxFileSize.bind(mod))
 					push()
 				}
-			}) as any,
-			getModules(withProps('getUserMaxFileSize') as any, (mod: any) => {
+			}),
+			getModules(withProps('getUserMaxFileSize'), (mod: any) => {
 				if (typeof mod?.getUserMaxFileSize === 'function') {
 					userLimitFns.push(mod.getUserMaxFileSize.bind(mod))
 					push()
 				}
-			}) as any,
-			getModules(withProps('getEffectiveUploadLimit') as any, (mod: any) => {
+			}),
+			getModules(withProps('getEffectiveUploadLimit'), (mod: any) => {
 				if (typeof mod?.getEffectiveUploadLimit === 'function') {
 					effectiveFns.push(mod.getEffectiveUploadLimit.bind(mod))
 					push()
 				}
-			}) as any,
+			}),
 			() => {
 				effectiveFns.length = 0
 				guildLimitFns.length = 0
@@ -318,7 +318,7 @@ export default plugin({
 		// Turn on Discord's own experiment flag (check only the post-compression size) so only the reduced size is checked
 		cleanup(
 			getModules(
-				withProps('shouldCheckUploadSizeOnlyAfterCompression') as any,
+				withProps('shouldCheckUploadSizeOnlyAfterCompression'),
 				(mod: any) => {
 					if (
 						typeof mod?.shouldCheckUploadSizeOnlyAfterCompression !== 'function'
@@ -336,7 +336,7 @@ export default plugin({
 							flag.found = true
 					} catch {}
 				},
-			) as any,
+			),
 		)
 		// Whenever the channel changes (limits differ per server), and periodically
 		const s: any = Stores
@@ -364,7 +364,7 @@ export default plugin({
 		}
 		cleanup(
 			getModules(
-				withProps('handleUploadMessageAttachmentsErrors') as any,
+				withProps('handleUploadMessageAttachmentsErrors'),
 				(mod: any) => {
 					if (typeof mod?.handleUploadMessageAttachmentsErrors !== 'function')
 						return
@@ -381,13 +381,13 @@ export default plugin({
 						)
 					} catch {}
 				},
-			) as any,
-			getModules(withName('CloudUpload') as any, (cls: any) =>
+			),
+			getModules(withName('CloudUpload'), (cls: any) =>
 				patchUpload(cls?.prototype),
-			) as any,
-			getModules(withProps('CloudUpload') as any, (mod: any) =>
+			),
+			getModules(withProps('CloudUpload'), (mod: any) =>
 				patchUpload(mod?.CloudUpload?.prototype),
-			) as any,
+			),
 		)
 		function patchUpload(proto: any) {
 			if (!proto || proto.__icPatched) return
@@ -421,7 +421,7 @@ export default plugin({
 			}
 		}
 		cleanup(
-			getModules(withProps('CloudUploadDisabled__') as any, (mod: any) => {
+			getModules(withProps('CloudUploadDisabled__'), (mod: any) => {
 				const proto = mod?.CloudUpload?.prototype
 				if (typeof proto?.handleError !== 'function') return
 				try {
@@ -439,23 +439,23 @@ export default plugin({
 						),
 					)
 				} catch {}
-			}) as any,
+			}),
 		)
 		// Show the reason when an upload fails (for diagnosing)
 		for (const type of ['UPLOAD_FAIL', 'UPLOAD_FAILED']) {
 			try {
 				cleanup(
-					onFluxEventDispatched(type as any, (p: any) => {
+					onFluxEventDispatched(type, (p: any) => {
 						try {
 							const r = why(p)
 							lastUploadError = `${type}${r ? `: ${r}` : ''}`
 						} catch {}
 						return p
-					}) as any,
+					}),
 				)
 			} catch {}
 		}
 		push()
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

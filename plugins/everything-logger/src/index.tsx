@@ -41,7 +41,7 @@ const patched = new WeakSet<object>()
  * Kept global so an old instance left behind by a reinstall/update sees it too
  */
 const INNER = Symbol.for('yumistra.everything-logger.inner')
-const g: any = globalThis as any
+const g: any = globalThis
 const innerCount = () => g[INNER] ?? 0
 const enter = () => {
 	g[INNER] = innerCount() + 1
@@ -95,7 +95,7 @@ export default plugin({
 					usePredicate: () => false,
 					useTitle: () => 'Logs',
 					screen: { route: LOGS_ROUTE, getComponent: () => LogsScreen },
-				} as any),
+				}),
 				() => {
 					try {
 						refreshSettings()
@@ -113,7 +113,7 @@ export default plugin({
 					usePredicate: () => false,
 					useTitle: () => 'Servers to log',
 					screen: { route: SERVERS_ROUTE, getComponent: () => ServersScreen },
-				} as any),
+				}),
 			)
 			refreshSettings()
 		} catch {}
@@ -176,7 +176,7 @@ export default plugin({
 			})
 			.catch(() => {})
 		// Fetch notifications that arrived meanwhile every time the app comes back
-		if ((AppState as any)?.currentState === 'active')
+		if (AppState?.currentState === 'active')
 			sendCompanion('listen')
 				.then(
 					r =>
@@ -184,20 +184,17 @@ export default plugin({
 						setTimeout(() => sendCompanion('listen').catch(() => {}), 2000),
 				)
 				.catch(() => {})
-		const sub: any = (AppState as any)?.addEventListener?.(
-			'change',
-			(state: string) => {
-				// Save immediately when going to the background (so what was just caught survives if the app is killed)
-				if (state !== 'active') flush()
-				// Don't receive Discord Watch broadcasts in the background (receiving while frozen makes Android kill Discord).
-				// Resume on return and ask for the records accumulated meanwhile
-				if (state === 'background') sendCompanion('mute').catch(() => {})
-				if (state === 'active') {
-					sendCompanion('listen').catch(() => {})
-					pull()
-				}
-			},
-		)
+		const sub: any = AppState?.addEventListener?.('change', (state: string) => {
+			// Save immediately when going to the background (so what was just caught survives if the app is killed)
+			if (state !== 'active') flush()
+			// Don't receive Discord Watch broadcasts in the background (receiving while frozen makes Android kill Discord).
+			// Resume on return and ask for the records accumulated meanwhile
+			if (state === 'background') sendCompanion('mute').catch(() => {})
+			if (state === 'active') {
+				sendCompanion('listen').catch(() => {})
+				pull()
+			}
+		})
 		const timer = setInterval(() => {
 			try {
 				expire()
@@ -218,7 +215,7 @@ export default plugin({
 			...(intercept() as any[]),
 			...(interceptEvents() as any[]),
 			// modules/messages/native/renderer/RowGenerator.tsx
-			getModules(withName('RowManager') as any, (RowManager: any) => {
+			getModules(withName('RowManager'), (RowManager: any) => {
 				const proto = RowManager?.prototype
 				if (typeof proto?.generate !== 'function') return
 				// Old content/time text is built with generate including other plugins' patches
@@ -261,11 +258,11 @@ export default plugin({
 						},
 					),
 				)
-			}) as any,
+			}),
 		)
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})
 
 // For tests (Valenced only uses default)
 export { diff } from './diff'

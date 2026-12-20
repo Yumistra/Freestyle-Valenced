@@ -35,9 +35,8 @@ function bindOne(
 		getModuleWithImportedPath(path, (m: any) => {
 			// A module whose path is known but not yet loaded has no exports. Wait until it loads
 			if (m) set(m)
-			else
-				cleanup(waitForModuleWithImportedPath(path, (x: any) => set(x)) as any)
-		}) as any,
+			else cleanup(waitForModuleWithImportedPath(path, (x: any) => set(x)))
+		}),
 	)
 }
 
@@ -58,11 +57,11 @@ export function bindPicker(cleanup: (...f: Array<() => void>) => void) {
 function refresh() {
 	try {
 		openFn ??= firstFn(
-			(lookupModuleWithImportedPath(EXPRESSION) as any)?.[0],
+			lookupModuleWithImportedPath(EXPRESSION)?.[0],
 			'openExpressionPickerActionSheet',
 		)
 		emojiFn ??= firstFn(
-			(lookupModuleWithImportedPath(EMOJI) as any)?.[0],
+			lookupModuleWithImportedPath(EMOJI)?.[0],
 			'openEmojiPickerActionSheet',
 		)
 	} catch {}
@@ -71,7 +70,7 @@ function refresh() {
 /** Whether a sticker is usable in a server depends on the channel, so pass the current or last seen channel */
 function channelId(): string | undefined {
 	try {
-		const S: any = (Stores as any).SelectedChannelStore
+		const S: any = Stores.SelectedChannelStore
 		return (
 			S?.getChannelId?.() ??
 			S?.getLastSelectedChannelId?.() ??

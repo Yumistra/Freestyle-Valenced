@@ -185,7 +185,7 @@ function CaskCell({
 	reveal,
 	index = 0,
 }: {
-	children: any
+	children?: any
 	scrolled?: boolean
 	reveal?: boolean
 	index?: number

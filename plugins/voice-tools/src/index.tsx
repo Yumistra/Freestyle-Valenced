@@ -58,9 +58,9 @@ function SettingsPage({ api }: { api?: any }) {
 }
 
 // ── Tools ────────────────────────────────────────────────────────────────
-function find(...props: string[]): any {
+function find(prop: string, ...props: string[]): any {
 	try {
-		return (lookupModule(withProps(...props) as any) as any)?.[0]
+		return lookupModule(withProps(prop, ...props))[0]
 	} catch {}
 }
 

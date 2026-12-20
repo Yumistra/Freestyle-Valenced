@@ -30,7 +30,7 @@ function toast(text: string, icon?: any) {
 function useChannelId() {
 	const [id, setId] = useState(currentChannelId)
 	useEffect(() => {
-		const store: any = (Stores as any).SelectedChannelStore
+		const store: any = Stores.SelectedChannelStore
 		const on = () => setId(currentChannelId())
 		store?.addChangeListener?.(on)
 		on()
@@ -45,7 +45,7 @@ export function MentionButton() {
 	const channelId = useChannelId()
 	const AtIcon = lookupGeneratedIconComponent('AtIcon')
 	const [ActionButton, setActionButton] = useState(
-		() => (lookupModuleWithImportedPath(BUTTON_PATH) as any)?.[0]?.default,
+		() => lookupModuleWithImportedPath(BUTTON_PATH)?.[0]?.default,
 	)
 
 	// Discord loads this module on demand, so it may not exist at first
@@ -54,7 +54,7 @@ export function MentionButton() {
 		return getModuleWithImportedPath(
 			BUTTON_PATH,
 			(mod: any) => mod?.default && setActionButton(() => mod.default),
-		) as any
+		)
 	}, [ActionButton])
 
 	if (!ActionButton || !AtIcon) return null
@@ -89,8 +89,7 @@ export function MentionButton() {
 function AtOffIcon(props: any) {
 	const styles = useStyles()
 	const AtIcon = lookupGeneratedIconComponent('AtIcon')!
-	const { width = 24, height = 24 } = (StyleSheet.flatten(props.style) ??
-		{}) as any
+	const { width = 24, height = 24 } = StyleSheet.flatten(props.style) ?? {}
 	const length = Math.hypot(width, height) * 0.85
 	return (
 		<View>
@@ -113,14 +112,13 @@ const SLASH_BORDER = 2
 const SLASH_HEIGHT = 2 + SLASH_BORDER * 2
 
 const useStyles = proxify(() =>
-	(Design as any).createStyles({
+	Design.createStyles({
 		slash: {
 			position: 'absolute',
 			height: SLASH_HEIGHT,
-			backgroundColor: (Tokens as any).default.colors.ICON_FEEDBACK_CRITICAL,
+			backgroundColor: Tokens.default.colors.ICON_FEEDBACK_CRITICAL,
 			borderWidth: SLASH_BORDER,
-			borderColor: (Tokens as any).default.colors
-				.MOBILE_CHATINPUT_BACKGROUND_DEFAULT,
+			borderColor: Tokens.default.colors.MOBILE_CHATINPUT_BACKGROUND_DEFAULT,
 			borderRadius: SLASH_HEIGHT / 2,
 			transform: [{ rotate: '-45deg' }],
 		},

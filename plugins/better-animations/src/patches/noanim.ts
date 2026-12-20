@@ -23,7 +23,7 @@ function patchAnimated(): () => void {
 	const timing = A.timing
 	const spring = A.spring
 	const decay = A.decay
-	const configureNext = (LayoutAnimation as any).configureNext
+	const configureNext = LayoutAnimation.configureNext
 	A.timing = function (value: any, config: any) {
 		return timing.call(
 			this,
@@ -51,7 +51,7 @@ function patchAnimated(): () => void {
 			isInteraction: false,
 		})
 	}
-	;(LayoutAnimation as any).configureNext = function (...args: any[]) {
+	LayoutAnimation.configureNext = function (...args: any[]) {
 		if (on()) {
 			// Still call the completion callback
 			try {
@@ -65,13 +65,13 @@ function patchAnimated(): () => void {
 		A.timing = timing
 		A.spring = spring
 		A.decay = decay
-		;(LayoutAnimation as any).configureNext = configureNext
+		LayoutAnimation.configureNext = configureNext
 	}
 }
 
 /** Make Discord's "Reduce motion" setting appear on (most animations in Discord check it) */
 function patchReducedMotion(): () => void {
-	const store: any = (Stores as any).AccessibilityStore
+	const store: any = Stores.AccessibilityStore
 	if (!store) return () => {}
 	let proto: any = Object.getPrototypeOf(store)
 	let desc: PropertyDescriptor | undefined
@@ -131,12 +131,12 @@ function patchReanimated(cleanup: (...f: Array<() => void>) => void) {
 		}
 	}
 	cleanup(
-		getModules(withProps('ReducedMotionManager') as any, (mod: any) => {
+		getModules(withProps('ReducedMotionManager'), (mod: any) => {
 			if (manager || !mod?.ReducedMotionManager) return
 			manager = mod.ReducedMotionManager
 			apply()
-		}) as any,
-		onSettingsChange(apply) as any,
+		}),
+		onSettingsChange(apply),
 		() => {
 			if (!manager || before === undefined) return
 			try {
@@ -186,7 +186,7 @@ export function patchNoAnimations(cleanup: (...f: Array<() => void>) => void) {
 		}
 	}
 	sync()
-	cleanup(onSettingsChange(sync) as any, () => {
+	cleanup(onSettingsChange(sync), () => {
 		uninstall?.()
 		uninstall = undefined
 	})

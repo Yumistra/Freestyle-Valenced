@@ -123,28 +123,28 @@ export function patchConstants(
 ) {
 	cleanup(
 		getModules(
-			withProps('SUBTLE_SPRING') as any,
+			withProps('SUBTLE_SPRING'),
 			(mod: any) => {
 				remember(motion, mod, ['SUBTLE_SPRING'])
 				found('subtle')
 				applyConstants()
 			},
-			{ max: 3 } as any,
-		) as any,
+			{ max: 3 },
+		),
 		getModules(
-			withProps('FOLDER_SPRING_PHYSICS', 'TRANSITION_PHYSICS') as any,
+			withProps('FOLDER_SPRING_PHYSICS', 'TRANSITION_PHYSICS'),
 			(mod: any) => {
 				remember(guilds, mod, ['TRANSITION_PHYSICS'])
 				found('folder')
 				applyConstants()
 			},
-			{ max: 3 } as any,
-		) as any,
+			{ max: 3 },
+		),
 		getModules(
 			withProps(
 				'ANDROID_PANELS_ANIMATION_CONFIG',
 				'DEFAULT_PANELS_ANIMATION_CONFIG',
-			) as any,
+			),
 			(mod: any) => {
 				// Object properties are patched, so copy the original properties separately
 				if (panels.some(t => t.mod === mod)) return
@@ -164,9 +164,9 @@ export function patchConstants(
 				found('panel')
 				applyConstants()
 			},
-			{ max: 3 } as any,
-		) as any,
-		onSettingsChange(applyConstants) as any,
+			{ max: 3 },
+		),
+		onSettingsChange(applyConstants),
 		// Restore original values when the plugin is disabled
 		() => {
 			for (const list of [motion, guilds])

@@ -40,7 +40,7 @@ function toast(text: string) {
 
 function enumValue(name: string, key: string, fallback: any) {
 	try {
-		const [mod] = lookupModule(withProps(name) as any) as any
+		const [mod] = lookupModule(withProps(name))
 		return mod?.[name]?.[key] ?? fallback
 	} catch {
 		return fallback
@@ -49,8 +49,7 @@ function enumValue(name: string, key: string, fallback: any) {
 
 let http: any
 function HTTP() {
-	if (!http)
-		[http] = lookupModule(withProps('getAPIBaseURL', 'del') as any) as any
+	if (!http) [http] = lookupModule(withProps('getAPIBaseURL', 'del'))
 	return http
 }
 
@@ -107,7 +106,7 @@ let intlMod: any
 function leaveTitles(): Array<[string, string]> {
 	const out: Array<[string, string]> = []
 	try {
-		intlMod ??= (lookupModule(withProps('intl', 't') as any) as any)?.[0]
+		intlMod ??= lookupModule(withProps('intl', 't'))?.[0]
 		const intl = intlMod?.intl
 		const t = intlMod?.t
 		for (const key of LEAVE_TITLE_KEYS) {
@@ -238,19 +237,15 @@ function patchAlerts(cleanup: (...f: any[]) => void) {
 		getModuleWithImportedPath(ALERT_PATH, (m: any) => {
 			if (m) apply(m)
 			else
-				cleanup(
-					waitForModuleWithImportedPath(ALERT_PATH, (x: any) =>
-						apply(x),
-					) as any,
-				)
-		}) as any,
+				cleanup(waitForModuleWithImportedPath(ALERT_PATH, (x: any) => apply(x)))
+		}),
 	)
 }
 
 function patchClose(cleanup: (...f: any[]) => void) {
 	const done = new WeakSet<object>()
 	cleanup(
-		getModules(withProps('closePrivateChannel') as any, (mod: any) => {
+		getModules(withProps('closePrivateChannel'), (mod: any) => {
 			if (typeof mod?.closePrivateChannel !== 'function' || done.has(mod))
 				return
 			done.add(mod)
@@ -268,7 +263,7 @@ function patchClose(cleanup: (...f: any[]) => void) {
 					},
 				),
 			)
-		}) as any,
+		}),
 	)
 }
 
@@ -277,7 +272,7 @@ export default plugin({
 		patchAlerts(cleanup)
 		patchClose(cleanup)
 		cleanup(
-			getModules(withProps('getBuiltInCommands') as any, (mod: any) => {
+			getModules(withProps('getBuiltInCommands'), (mod: any) => {
 				cleanup(
 					instead(
 						mod,
@@ -302,7 +297,7 @@ export default plugin({
 						},
 					),
 				)
-			}) as any,
+			}),
 		)
 	},
-} as any)
+})

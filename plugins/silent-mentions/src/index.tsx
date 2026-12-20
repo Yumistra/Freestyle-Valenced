@@ -59,7 +59,7 @@ export default plugin({
 		bind(jsonStorage)
 		cleanup(
 			getModules(
-				withProps('sendMessage', 'deleteMessage') as any,
+				withProps('sendMessage', 'deleteMessage'),
 				(mod: any) => {
 					if (typeof mod?.sendMessage !== 'function') return
 					cleanup(
@@ -85,8 +85,8 @@ export default plugin({
 						),
 					)
 				},
-				{ max: 1 } as any,
-			) as any,
+				{ max: 1 },
+			),
 			getModuleWithImportedPath(
 				'modules/chat_input/native/action_buttons/ChatInputActions.tsx',
 				({ default: Actions }: any) => {
@@ -95,7 +95,7 @@ export default plugin({
 							after(Actions, 'type', (tree: any) => insertButton(tree, 'left')),
 						)
 				},
-			) as any,
+			),
 			getModuleWithImportedPath(
 				'modules/chat_input/native/action_buttons/ChatInputRightActions.tsx',
 				({ default: Actions }: any) => {
@@ -106,8 +106,8 @@ export default plugin({
 							),
 						)
 				},
-			) as any,
+			),
 		)
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

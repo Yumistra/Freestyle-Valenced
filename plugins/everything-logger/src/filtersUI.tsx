@@ -34,7 +34,7 @@ const ICON: Record<string, string> = {
 function DeleteButton({ onDelete }: { onDelete: () => void }) {
 	const { Text } = Design as any
 	const [armed, setArmed] = useState(false)
-	const timer = useRef<any>()
+	const timer = useRef<any>(undefined)
 	useEffect(() => () => clearTimeout(timer.current), [])
 	const Trash = lookupGeneratedIconComponent('TrashIcon' as any) as any
 	return (

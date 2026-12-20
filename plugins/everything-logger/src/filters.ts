@@ -118,10 +118,10 @@ export function addTo(list: 'allow' | 'block', id: string) {
 	setSettings({
 		[list]: next,
 		[other]: (s[other] ?? []).filter(x => x !== id),
-	} as any)
+	})
 	return true
 }
 
 export function removeFrom(list: 'allow' | 'block', id: string) {
-	setSettings({ [list]: (settings()[list] ?? []).filter(x => x !== id) } as any)
+	setSettings({ [list]: (settings()[list] ?? []).filter(x => x !== id) })
 }

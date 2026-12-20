@@ -8,14 +8,13 @@ import { withProps } from '@valenced/modules/finders/filters'
  *  - values come straight from the current theme (variants like Midnight and custom themes included)
  *  - the screen re-renders when the theme changes
  */
-export const T = (): any => (Tokens as any)?.default ?? {}
+export const T = (): any => Tokens?.default ?? {}
 
 let tokenHooks: any
 const hooks = () => {
 	if (tokenHooks === undefined)
 		try {
-			tokenHooks =
-				(lookupModule(withProps('useToken') as any) as any)?.[0] ?? null
+			tokenHooks = lookupModule(withProps('useToken'))?.[0] ?? null
 		} catch {
 			tokenHooks = null
 		}

@@ -132,7 +132,7 @@ function filterCategories(cats: any[], guild: string | undefined): any[] {
 		if (c.guild) {
 			const was = c.emojisHidden
 			const ids = new Set<string>([
-				...(was ? Array.from(was as any, String) : []),
+				...(was ? Array.from(was, String) : []),
 				...hide,
 			])
 			next.emojisHidden = Array.isArray(was) ? [...ids] : ids
@@ -287,7 +287,7 @@ function patchModule(
 }
 
 function SettingsPage({ api }: { api: any }) {
-	const { Stack, TableRowGroup, TableRow, TableSwitchRow } = Design as any
+	const { Stack, TableRowGroup, TableRow, TableSwitchRow } = Design
 	storage ??= api?.jsonStorage
 	storage?.use?.()
 	return (
@@ -322,19 +322,15 @@ export default plugin({
 			'searchAllStickers',
 		]) {
 			try {
-				patchModule(
-					(lookupModule(withProps(prop) as any) as any)?.[0],
-					cleanup,
-					patched,
-				)
+				patchModule(lookupModule(withProps(prop))?.[0], cleanup, patched)
 			} catch (e) {
 				err(`lookup ${prop}`, e)
 			}
 			try {
 				cleanup(
-					getModules(withProps(prop) as any, (mod: any) =>
+					getModules(withProps(prop), (mod: any) =>
 						patchModule(mod, cleanup, patched),
-					) as any,
+					),
 				)
 			} catch (e) {
 				err(`getModules ${prop}`, e)
@@ -342,4 +338,4 @@ export default plugin({
 		}
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

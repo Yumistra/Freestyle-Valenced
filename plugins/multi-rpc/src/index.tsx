@@ -184,9 +184,9 @@ function blockedBy(
 }
 
 // ── Sending ──────────────────────────────────────────────────────
-const find = (...props: string[]): any => {
+const find = (prop: string, ...props: string[]): any => {
 	try {
-		return (lookupModule(withProps(...props) as any) as any)?.[0]
+		return lookupModule(withProps(prop, ...props))[0]
 	} catch {}
 }
 const live = new Map<string, number>()
@@ -231,10 +231,10 @@ function loadAssetCache() {
 			for (const k of Object.keys(saved)) assetCache.set(k, saved[k])
 	} catch {}
 }
-let saveTimer: any
+let assetSaveTimer: any
 function saveAssetCache() {
-	clearTimeout(saveTimer)
-	saveTimer = setTimeout(() => {
+	clearTimeout(assetSaveTimer)
+	assetSaveTimer = setTimeout(() => {
 		try {
 			// Drop the oldest first, keeping at most 200
 			const entries = [...assetCache.entries()].slice(-200)
@@ -397,8 +397,49 @@ function signature(items: Activity[]) {
 	)
 }
 let appliedSig: string | undefined
-/** Order of the activities last sent */
-let lastOrder: string | undefined
+/**
+ * How Discord orders activities (PresenceStore sort, also used for your own profile):
+ * by type first (Custom status, Competing, Streaming, Playing, then Listening/Watching),
+ * then newest first by created_at, which the server sets when an activity first appears.
+ * Editing an activity keeps its created_at, and each LOCAL_ACTIVITY_UPDATE is its own presence update
+ * (several may be merged into one when sent too fast; merged ones keep the list order).
+ *
+ * So activities are created bottom to top, which makes the top one the newest. Their socketIds are
+ * decreasing integer strings: JS objects list integer keys in ascending order, so Discord's local list
+ * (and the list sent to the server) is in our order even when created_at ties.
+ */
+/** Activity id → socketId it is shown under */
+const socketOf = new Map<string, string>()
+/** When we created each socketId (local time; only the order matters) */
+const created = new Map<string, number>()
+/** Next socketId: counts down so newer activities sort first among integer keys (kept below 2^32 - 1) */
+let nextSocket = 4000000000
+
+/** Activities Discord currently holds for us (socketId → entry), or null if the store can't be found */
+function localActivities(): Record<string, unknown> | null {
+	try {
+		const store = find('getApplicationActivities', 'getActivityForPID')
+		return store?.getApplicationActivities?.() ?? null
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Which list positions must be (re)created so that created_at falls from top to bottom.
+ * Keeps the longest run at the bottom that is already in order; everything above it is redone.
+ */
+function toRecreate(sids: Array<string | undefined>) {
+	let below = Number.NEGATIVE_INFINITY
+	let k = sids.length - 1
+	for (; k >= 0; k--) {
+		const sid = sids[k]
+		const c = sid && live.has(sid) ? created.get(sid) : undefined
+		if (c === undefined || c <= below) break
+		below = c
+	}
+	return k
+}
 
 async function apply() {
 	if (!isOn()) return clearAll()
@@ -412,49 +453,59 @@ async function apply() {
 	const made = await Promise.all(
 		on.map((a, i) =>
 			build(a).then(
-				activity => ({
-					socketId: `MultiRPC-${a.id}@Valenced`,
-					pid: 1700 + i,
-					activity,
-				}),
+				activity => ({ key: a.id, pid: 1700 + i, activity }),
 				() => null,
 			),
 		),
 	)
 	const built = made.filter(Boolean) as Array<{
-		socketId: string
+		key: string
 		pid: number
 		activity: any
 	}>
 	if (my !== runId) return
-	const keep = new Set(built.map(b => b.socketId))
+	const forget = (sid: string) => {
+		live.delete(sid)
+		created.delete(sid)
+		for (const [k, v] of socketOf) if (v === sid) socketOf.delete(k)
+	}
+	// Discord forgets local activities on a new session: those must be created again
+	const held = localActivities()
+	if (held) for (const sid of [...live.keys()]) if (!(sid in held)) forget(sid)
+	const keep = new Set<string>()
+	for (const b of built) {
+		const sid = socketOf.get(b.key)
+		if (sid && live.has(sid)) keep.add(sid)
+	}
 	// Clear disabled or deleted activities (including ones from before restarting Discord)
 	for (const sid of new Set([...live.keys(), ...sentIds()]))
 		if (!keep.has(sid)) {
 			send(sid, live.get(sid) ?? 0, null)
-			live.delete(sid)
+			forget(sid)
 		}
-	rememberSent([...keep])
-	// If the priority (list order) changed, clear all and re-send in order.
-	// Discord shows activities in the order received, and editing an existing activity keeps its position
-	const order = built.map(b => b.socketId).join(',')
-	const prev = [...live.keys()].filter(k => keep.has(k)).join(',')
-	if (lastOrder !== undefined && order !== lastOrder && prev) {
-		for (const b of built)
-			if (live.has(b.socketId)) send(b.socketId, b.pid, null)
-		for (const b of built) live.delete(b.socketId)
-		await new Promise(r => setTimeout(r, 400))
-		if (my !== runId) return
-	}
-	lastOrder = order
-	// Send one by one in priority order (with tiny gaps so the order doesn't get mixed)
-	for (let i = 0; i < built.length; i++) {
+	const top = toRecreate(built.map(b => socketOf.get(b.key)))
+	// Edits keep their place
+	for (let i = top + 1; i < built.length; i++) {
 		const b = built[i]
-		send(b.socketId, b.pid, b.activity)
-		live.set(b.socketId, b.pid)
-		if (i < built.length - 1) await new Promise(r => setTimeout(r, 60))
-		if (my !== runId) return
+		send(socketOf.get(b.key) as string, b.pid, b.activity)
 	}
+	// Remove the ones that are out of order, then create them bottom to top
+	for (let i = 0; i <= top; i++) {
+		const sid = socketOf.get(built[i].key)
+		if (sid) {
+			if (live.has(sid)) send(sid, live.get(sid) ?? 0, null)
+			forget(sid)
+		}
+	}
+	for (let i = top; i >= 0; i--) {
+		const b = built[i]
+		const sid = String(nextSocket--)
+		socketOf.set(b.key, sid)
+		send(sid, b.pid, b.activity)
+		live.set(sid, b.pid)
+		created.set(sid, Date.now() + (top - i))
+	}
+	rememberSent([...live.keys()])
 }
 
 function clearAll() {
@@ -466,6 +517,8 @@ function clearAll() {
 	])
 	for (const sid of ids) send(sid, live.get(sid) ?? 0, null)
 	live.clear()
+	created.clear()
+	socketOf.clear()
 }
 
 // ── Settings screen ───────────────────────────────────────────────────
@@ -561,7 +614,7 @@ function Icon({
 /** Delete button before the dropdown: needs two taps to delete */
 function DeleteButton({ onDelete }: { onDelete: () => void }) {
 	const [armed, setArmed] = useState(false)
-	const timer = useRef<any>()
+	const timer = useRef<any>(undefined)
 	useEffect(() => () => clearTimeout(timer.current), [])
 	const red = useColor(
 		[
@@ -1250,6 +1303,8 @@ function Page({
 		['BACKGROUND_SURFACE_HIGH', 'BACKGROUND_BASE_LOW'],
 		'#000000',
 	)
+	const hintColor = useColor(['TEXT_MUTED', 'TEXT_SECONDARY'], '#949ba4')
+	const { Text: Hint } = Design as any
 	// Apply only shows when enabled and something changed since the last apply
 	const [, tick] = useState(0)
 	const dirty =
@@ -1338,6 +1393,15 @@ function Page({
 					) : null}
 				</View>
 			</View>
+			{items.length > 1 ? (
+				<Hint
+					variant="text-xs/medium"
+					style={{ color: hintColor, marginTop: 4, marginHorizontal: 4 }}
+				>
+					Discord always shows Competing first, then Streaming, Playing, and
+					Listening or Watching. This order applies within each type.
+				</Hint>
+			) : null}
 			<Stack spacing={16} style={{ marginTop: 8 }}>
 				{items.map((a, i) => (
 					<Card
@@ -1379,7 +1443,6 @@ export default plugin({
 		const again = () => {
 			clearTimeout(reconnect)
 			reconnect = setTimeout(() => {
-				live.clear()
 				apply().catch(() => {})
 			}, 2000)
 		}

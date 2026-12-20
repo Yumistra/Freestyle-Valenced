@@ -34,7 +34,7 @@ let http: any
 async function serverCount(): Promise<number | null> {
 	try {
 		if (!http) {
-			const a = (lookupModule(withProps('HTTP') as any) as any)?.[0]?.HTTP
+			const a = lookupModule(withProps('HTTP'))?.[0]?.HTTP
 			http = a?.get
 				? a
 				: (lookupModule(withProps('getAPIBaseURL', 'get') as any) as any)?.[0]
@@ -86,13 +86,13 @@ async function text() {
 
 let bot: any
 function sendEphemeral(channelId: string, content: string) {
-	bot ??= (lookupModule(withProps('sendBotMessage') as any) as any)?.[0]
+	bot ??= lookupModule(withProps('sendBotMessage'))?.[0]
 	bot?.sendBotMessage?.(channelId, content)
 }
 
 function enumValue(name: string, key: string, fallback: any) {
 	try {
-		const [mod] = lookupModule(withProps(name) as any) as any
+		const [mod] = lookupModule(withProps(name))
 		return mod?.[name]?.[key] ?? fallback
 	} catch {
 		return fallback
@@ -199,7 +199,7 @@ function SettingsPage() {
 export default plugin({
 	start({ cleanup }: any) {
 		cleanup(
-			getModules(withProps('getBuiltInCommands') as any, (mod: any) => {
+			getModules(withProps('getBuiltInCommands'), (mod: any) => {
 				cleanup(
 					instead(
 						mod,
@@ -222,8 +222,8 @@ export default plugin({
 						},
 					),
 				)
-			}) as any,
+			}),
 		)
 	},
 	SettingsComponent: SettingsPage,
-} as any)
+})

@@ -4,9 +4,9 @@ import { withProps } from '@valenced/modules/finders/filters'
 
 export const S = () => Stores as any
 
-export function find(...props: string[]): any {
+export function find(prop: string, ...props: string[]): any {
 	try {
-		return (lookupModule(withProps(...props) as any) as any)?.[0]
+		return lookupModule(withProps(prop, ...props))[0]
 	} catch {}
 }
 
