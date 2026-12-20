@@ -16,3 +16,7 @@ dist/
 # Rust (Intelligent Compression): build output and .so files added by CI
 plugins/*/rust/target/
 plugins/*/src/main/resources/native/
+
+# Signing keys live in GitHub secrets, never in the repo
+*.jks
+*.keystore

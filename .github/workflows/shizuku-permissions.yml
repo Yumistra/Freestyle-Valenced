@@ -26,6 +26,15 @@ jobs:
           gradle-version: '8.13'
       - name: Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.PERMS_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.PERMS_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ]; then echo "::error::PERMS_KEYSTORE secrets are missing"; exit 1; fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "SIGNING_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          echo "SIGNING_STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
       - name: Build
         run: gradle -p apps/shizuku-permissions :app:assembleRelease --stacktrace
       - name: Push APK to helper-apk branch

@@ -15,20 +15,25 @@ android {
         versionName = "1.1.6"
     }
 
-    // Always sign with the same key so updates install over the old version
+    // Always sign with the same key so updates install over the old version.
+    // The key is not in the repo: CI writes it from secrets and passes the path and password here.
+    // Without them (local builds, test jobs) release falls back to the debug key.
+    val releaseStore = System.getenv("SIGNING_STORE_FILE")
     signingConfigs {
-        create("fixed") {
-            storeFile = file("../keystore.jks")
-            storePassword = "freestyle"
-            keyAlias = "watch"
-            keyPassword = "freestyle"
+        if (releaseStore != null) {
+            create("fixed") {
+                storeFile = file(releaseStore)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = "watch"
+                keyPassword = System.getenv("SIGNING_STORE_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("fixed")
+            signingConfig = signingConfigs.findByName("fixed") ?: signingConfigs.getByName("debug")
         }
     }
 
