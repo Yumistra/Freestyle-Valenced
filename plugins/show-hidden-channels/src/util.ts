@@ -1,6 +1,7 @@
 import { Stores } from '@valenced/discord/flux'
 import { lookupModule } from '@valenced/modules/finders'
 import { withProps } from '@valenced/modules/finders/filters'
+import { settings } from './store'
 
 export const S = () => Stores as any
 
@@ -56,6 +57,20 @@ export function isHidden(channel: any, connect = false): boolean {
 	} catch {
 		return false
 	}
+}
+
+/** Whether anyone is connected to the voice channel */
+export function hasUsers(channelId: string): boolean {
+	const users = S().VoiceStateStore?.getVoiceStatesForChannel?.(channelId)
+	return Object.keys(users ?? {}).length > 0
+}
+
+/** Whether the Channel Filter setting lets this hidden channel show */
+export function passesFilter(channel: any): boolean {
+	const { channelFilter } = settings()
+	if (channelFilter === 'all') return true
+	if (channel?.type !== 2 && channel?.type !== 13) return false
+	return channelFilter === 'voice' || hasUsers(channel.id)
 }
 
 export function channelOf(id: unknown) {

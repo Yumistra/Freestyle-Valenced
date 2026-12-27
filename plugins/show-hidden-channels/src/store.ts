@@ -1,4 +1,9 @@
+/** all: every hidden channel, voice: voice and stage only, connected: voice and stage with someone in them */
+export type ChannelFilter = 'all' | 'voice' | 'connected'
+
 export interface Settings {
+	/** Which hidden channels to show */
+	channelFilter: ChannelFilter
 	/** Name shown for hidden channels (Discord sends ___hidden___ instead of the real name and the app shows "No access") */
 	name: string
 	/** Hide unread markers on hidden channels */
@@ -10,6 +15,7 @@ export interface Settings {
 }
 
 export const DEFAULTS: Settings = {
+	channelFilter: 'all',
 	name: 'hidden',
 	hideUnreads: true,
 	showMode: 'lock',

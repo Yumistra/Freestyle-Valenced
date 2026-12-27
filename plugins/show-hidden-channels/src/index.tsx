@@ -8,7 +8,16 @@ import LockScreen from './LockScreen'
 import SettingsPage from './Settings'
 import { bind, DEFAULTS, onChange, settings } from './store'
 import { count, err, status } from './log'
-import { channelOf, find, isHidden, reads, S, samePerm } from './util'
+import {
+	channelOf,
+	find,
+	hasUsers,
+	isHidden,
+	passesFilter,
+	reads,
+	S,
+	samePerm,
+} from './util'
 
 /**
  * Show Hidden Channels: a port of ShowHiddenChannelsLite (Vencord, CyberKird).
@@ -34,7 +43,10 @@ const hiddenId = (id: unknown) =>
 
 /** ChannelListStates inside ChannelListStore (holds the per-server lists) */
 let states: any
+/** Hidden voice channels in the built lists, and whether someone was connected then ("with users connected" filter) */
+const occupied = new Map<string, boolean>()
 function rebuild() {
+	occupied.clear()
 	try {
 		states?.clear?.()
 		S().ChannelListStore?.emitChange?.()
@@ -140,7 +152,10 @@ export default plugin({
 		if (ps?.can)
 			cleanup(
 				instead(ps, 'can', function (this: any, args: any[], orig: any) {
-					if ((listing && args[1] === listing) || querying) {
+					if (
+						(listing && args[1] === listing) ||
+						(querying && passesFilter(args[1]))
+					) {
 						if (samePerm(args[0], 'VIEW_CHANNEL')) return true
 					}
 					return orig.apply(this, args)
@@ -172,6 +187,13 @@ export default plugin({
 							function (this: any, args: any[], orig: any) {
 								const rec = this?.record
 								if (!isHidden(rec)) return orig.apply(this, args)
+								if (rec.type === 2 || rec.type === 13)
+									occupied.set(rec.id, hasUsers(rec.id))
+								// Filtered out: left to Discord, which drops it
+								if (!passesFilter(rec)) {
+									hiddenIds.delete(rec.id)
+									return orig.apply(this, args)
+								}
 								hiddenIds.add(rec.id)
 								count('hidden computeState')
 								patchRecord(rec, cleanup)
@@ -582,6 +604,25 @@ export default plugin({
 				)
 			}),
 		)
+
+		// "With users connected": rebuild when a hidden voice channel fills up or empties
+		const voiceStates = S().VoiceStateStore
+		const onVoice = () => {
+			if (settings().channelFilter !== 'connected') return
+			for (const [id, had] of occupied) {
+				if (hasUsers(id) === had) continue
+				// Outside the store's own update, so the list isn't emitted in the middle of it
+				clearTimeout(voiceTimer)
+				voiceTimer = setTimeout(rebuild, 0)
+				return
+			}
+		}
+		let voiceTimer: ReturnType<typeof setTimeout> | undefined
+		voiceStates?.addChangeListener?.(onVoice)
+		cleanup(() => {
+			clearTimeout(voiceTimer)
+			voiceStates?.removeChangeListener?.(onVoice)
+		})
 
 		cleanup(
 			onChange(() => {
