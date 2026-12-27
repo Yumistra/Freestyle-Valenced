@@ -50,18 +50,25 @@ export function setPills(v: boolean) {
 
 /** Color chosen in settings (#rrggbb), or the theme color */
 function picked(hex: string | undefined, token: string, fallback: string) {
-	if (hex && /^#[0-9a-f]{6}$/i.test(hex)) {
-		const c = processColor(hex) as number
-		if (typeof c === 'number') return c
-	}
-	return themeColor(token, fallback)
+	return chosen(hex) ?? themeColor(token, fallback)
+}
+/** Color chosen in settings (#rrggbb), or undefined */
+function chosen(hex: string | undefined): number | undefined {
+	if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return undefined
+	const c = processColor(hex)
+	return typeof c === 'number' ? c : undefined
 }
 const red = () =>
 	picked(settings().deletedColor, 'TEXT_FEEDBACK_CRITICAL', '#f23f43')
 
-/** Deleted marker color (chosen in settings, else the current theme's red) as a CSS color string, alpha 0–1 */
-export function redCss(alpha = 1) {
-	const c = red()
+/** Text color of deleted messages (follows the highlight unless chosen) */
+const redText = () => chosen(settings().deletedTextColor) ?? red()
+
+/** Deleted highlight color (chosen in settings, else the current theme's red) as a CSS color string, alpha 0–1 */
+export const redCss = (alpha = 1) => css(red(), alpha)
+/** Deleted text color as a CSS color string */
+export const redTextCss = () => css(redText(), 1)
+function css(c: number, alpha: number) {
 	if (typeof c !== 'number')
 		return alpha >= 1 ? '#f23f43' : `rgba(242,63,67,${alpha})`
 	return `rgba(${(c >> 16) & 0xff},${(c >> 8) & 0xff},${c & 0xff},${alpha})`
@@ -187,9 +194,12 @@ function history(
 	args: any,
 	generate: (a: any) => any,
 	full: (a: any) => any,
+	deleted: boolean,
 ) {
 	const out: any[] = []
 	const withTime = settings().showEditTime !== false
+	// On a deleted message everything uses the deleted colors
+	const color = deleted ? undefined : chosen(settings().editedTextColor)
 	for (const { t, at } of edits) {
 		if (!native) {
 			// Unstyled: "old content (edited) time"
@@ -205,12 +215,12 @@ function history(
 			...(contentOf(t, args, generate) ?? [text(t)]),
 			text(FADE_END),
 			text(' '),
-			label(row.message.editedColor, edited),
+			label(color ?? row.message.editedColor, edited),
 		)
 		if (withTime)
 			out.push(
 				text(' '),
-				label(row.message.timestampColor, timeOf(at, args, full)),
+				label(color ?? row.message.timestampColor, timeOf(at, args, full)),
 			)
 		out.push(text('\n'), text(DIVIDER), text('\n'))
 	}
@@ -228,7 +238,7 @@ function reactionLine(id: string, row: any): any[] {
 	// If the reaction button can show a red (n), skip the text line (only fully removed records without people go into text)
 	if (pills && native) {
 		try {
-			decoratePills(row.message, red())
+			decoratePills(row.message, redText())
 		} catch {}
 		list = list.filter(r => !r.u)
 		if (!list.length) return []
@@ -298,12 +308,15 @@ export function styleRow(
 				? row.message.edited.trim()
 				: 'edited'
 		const edited = raw.startsWith('(') ? raw : `(${raw})`
-		const lines = history(e.e, edited, row, args, generate, full)
+		const lines = history(e.e, edited, row, args, generate, full, !!e.d)
 		// If not deleted, a gray ping-like background only on the edit history lines (current content as is)
 		if (!e.d && native) {
 			const g = gray()
+			const t = chosen(s.editedTextColor)
 			lines.unshift(
-				text(`${BG_START}${argb(g, bgAlpha)},${argb(g, 0xff)}${BG_SEPARATOR}`),
+				text(
+					`${BG_START}${argb(g, bgAlpha)},${argb(g, 0xff)}${t === undefined ? '' : `,${argb(t, 0xff)}`}${BG_SEPARATOR}`,
+				),
 			)
 			lines.push(text(BG_END))
 		}
@@ -317,7 +330,7 @@ export function styleRow(
 	const tail: any[] = []
 	if (e.d && s.showDeleteTime !== false) {
 		const t = `deleted ${timeOf(e.d, args, full)}`
-		tail.push(native ? label(red(), t) : text(t))
+		tail.push(native ? label(redText(), t) : text(t))
 	}
 	if (tail.length || reactions.length) {
 		const body = Array.isArray(row.message.content) ? row.message.content : []
@@ -330,11 +343,12 @@ export function styleRow(
 	}
 	if (!e.d) return
 	// Deleted messages get a red background on the whole row + red text too (body and time)
-	const color = red()
+	const highlight = red()
 	row.backgroundHighlight = {
-		backgroundColor: argb(color, bgAlpha),
-		gutterColor: argb(color, 0xff),
+		backgroundColor: argb(highlight, bgAlpha),
+		gutterColor: argb(highlight, 0xff),
 	}
+	const color = redText()
 	row.message.textColor = color
 	row.message.timestampColor = color
 	if (s.colorDeletedNames) {

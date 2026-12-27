@@ -497,6 +497,18 @@ check(
 	r112b.message.textColor === processColor('#00a8fc') &&
 		r112b.message.usernameColor === processColor('#00a8fc'),
 )
+set({ deletedTextColor: '#ffcc00' })
+const r112c = row('112', 'chosen server')
+X.styleRow(r112c, { message: { content: 'chosen server' } }, gen)
+check(
+	'deleted text color is separate from the highlight',
+	r112c.message.textColor === processColor('#ffcc00') &&
+		r112c.message.usernameColor === processColor('#ffcc00') &&
+		(r112c.backgroundHighlight.backgroundColor & 0xffffff) === 0x00a8fc &&
+		(r112c.backgroundHighlight.gutterColor & 0xffffff) === 0x00a8fc,
+	JSON.stringify(r112c),
+)
+set({ deletedTextColor: '' })
 check(
 	'deletion time can be hidden',
 	!JSON.stringify(r112b.message.content).includes('deleted '),
@@ -544,6 +556,30 @@ check(
 		n120[iDiv + 1] === '\n',
 	JSON.stringify(n120),
 )
+check(
+	'edit history has no text color unless chosen',
+	/^\uE005-?\d+,-?\d+\uE006$/.test(n120[0]) &&
+		n120.some(c => String(c).startsWith('\uE0022\uE003')),
+	JSON.stringify(n120),
+)
+set({ editedColor: '#00a8fc', editedTextColor: '#ffcc00' })
+const r120t = row('120', 'the slow brown fox')
+X.styleRow(r120t, { message: { content: 'the slow brown fox' } }, gen)
+const t120 = r120t.message.content.map(n => n.content)
+const marks = /^\uE005(-?\d+),(-?\d+),(-?\d+)\uE006$/.exec(t120[0])
+check(
+	'edited text color is separate from the highlight',
+	!!marks &&
+		(marks[1] & 0xffffff) === 0x00a8fc &&
+		(marks[2] & 0xffffff) === 0x00a8fc &&
+		(marks[3] & 0xffffff) === 0xffcc00 &&
+		t120.some(c =>
+			String(c).startsWith(`\uE002${processColor('#ffcc00')}\uE003`),
+		) &&
+		r120t.message.textColor === undefined,
+	JSON.stringify(t120),
+)
+set({ editedColor: '', editedTextColor: '' })
 const again = {
 	type: 1,
 	message: {
@@ -856,7 +892,10 @@ check(
 		'Show deletion time',
 		'Use a 12-hour clock',
 		'Colors',
-		'Deleted messages',
+		'Deleted message highlight',
+		'Deleted message text',
+		'Edited message highlight',
+		'Edited message text',
 	].every(t => view.includes(t)),
 	view.slice(0, 400),
 )

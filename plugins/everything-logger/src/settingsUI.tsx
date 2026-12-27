@@ -42,11 +42,15 @@ function ColorRow({
 	label,
 	value,
 	theme,
+	reset = 'Use theme color',
 	onPick,
 }: {
 	label: string
 	value: string
+	/** Shown while nothing is chosen */
 	theme: string
+	/** Label of the row that clears the choice */
+	reset?: string
 	onPick: (v: string) => void
 }) {
 	const { TableRow, Text } = Design as any
@@ -76,7 +80,7 @@ function ColorRow({
 				<TableRow
 					label={
 						<Text variant="text-md/medium" color="text-link">
-							Use theme color
+							{reset}
 						</Text>
 					}
 					onPress={() => onPick('')}
@@ -258,16 +262,30 @@ function InChat() {
 			</TableRowGroup>
 			<TableRowGroup title="Colors">
 				<ColorRow
-					label="Deleted messages"
+					label="Deleted message highlight"
 					value={s.deletedColor}
 					theme={palette().danger}
 					onPick={deletedColor => set({ deletedColor })}
 				/>
 				<ColorRow
-					label="Edited messages"
+					label="Deleted message text"
+					value={s.deletedTextColor}
+					theme={s.deletedColor || palette().danger}
+					reset="Same as highlight"
+					onPick={deletedTextColor => set({ deletedTextColor })}
+				/>
+				<ColorRow
+					label="Edited message highlight"
 					value={s.editedColor}
 					theme={palette().muted}
 					onPick={editedColor => set({ editedColor })}
+				/>
+				<ColorRow
+					label="Edited message text"
+					value={s.editedTextColor}
+					theme={palette().text}
+					reset="Use default color"
+					onPick={editedTextColor => set({ editedTextColor })}
 				/>
 			</TableRowGroup>
 		</Page>

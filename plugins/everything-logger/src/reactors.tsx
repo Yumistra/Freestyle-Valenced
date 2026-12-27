@@ -12,7 +12,7 @@ import { Text as RNText, View } from 'react-native'
 import { api, findMod, later } from './api'
 import { removedReactions } from './events'
 import { Dispatcher } from '@valenced/discord/common/flux'
-import { redCss } from './rows'
+import { redCss, redTextCss } from './rows'
 import { events, save, settings } from './store'
 import { shortWhen } from './time'
 
@@ -282,7 +282,7 @@ function RemovedName({ user, nick }: { user: any; nick?: string }) {
 	const { Text } = Design as any
 	const name =
 		nick || user?.globalName || user?.global_name || user?.username || 'unknown'
-	const red = redCss(1)
+	const red = redTextCss()
 	// One line: the reaction list has a fixed row height, so two lines overlap the next row
 	const text = (
 		<Text variant="text-md/semibold" style={{ color: red }} numberOfLines={1}>
@@ -302,7 +302,7 @@ function RemovedName({ user, nick }: { user: any; nick?: string }) {
 				justifyContent: 'center',
 				backgroundColor: redCss(0.14),
 				borderLeftWidth: 3,
-				borderLeftColor: red,
+				borderLeftColor: redCss(1),
 				borderRadius: 4,
 				paddingHorizontal: 8,
 			}}
@@ -343,7 +343,7 @@ export function countLabel(
 	removed: number,
 	numeric: number,
 ) {
-	const red = <RNText style={{ color: redCss(1) }}>{`(${removed})`}</RNText>
+	const red = <RNText style={{ color: redTextCss() }}>{`(${removed})`}</RNText>
 	let el: any =
 		count == null ? red : createElement(RNText, null, `${count} `, red)
 	if (Object.isFrozen(el)) el = { ...el }

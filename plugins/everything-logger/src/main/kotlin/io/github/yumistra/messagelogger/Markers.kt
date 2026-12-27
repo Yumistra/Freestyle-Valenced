@@ -50,7 +50,8 @@ internal fun styleMarkers(text: SpannableStringBuilder, view: View? = null) {
             if (end >= 0) text.delete(end, end + 1)
             text.delete(start, start + 1)
             val contentEnd = if (end >= 0) end - 1 else text.length
-            if (contentEnd > start) text.setSpan(FadeSpan(FADE_ALPHA), start, contentEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (contentEnd > start && text.getSpans(start, contentEnd, HistoryColorSpan::class.java).isEmpty())
+                text.setSpan(FadeSpan(FADE_ALPHA), start, contentEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             continue
         }
         val sep = s.indexOf(LABEL_SEPARATOR.code, start)
@@ -75,7 +76,7 @@ internal fun styleMarkers(text: SpannableStringBuilder, view: View? = null) {
 }
 
 /**
- * BG_START background color,bar color BG_SEPARATOR lines BG_END → lays a mention-style background and left bar behind those lines (edit history part only)
+ * BG_START background color,bar color[,text color] BG_SEPARATOR lines BG_END → lays a mention-style background and left bar behind those lines (edit history part only)
  */
 private fun styleBackground(text: SpannableStringBuilder, view: View?) {
     var guard = 0
@@ -90,17 +91,24 @@ private fun styleBackground(text: SpannableStringBuilder, view: View?) {
             continue
         }
         val colors = s.substring(start + 1, sep)
-        val comma = (colors as java.lang.String).indexOf(','.code)
-        val bg = parse(if (comma >= 0) colors.substring(0, comma) else colors)
-        val bar = if (comma >= 0) parse(colors.substring(comma + 1)) else null
+        val c1 = (colors as java.lang.String).indexOf(','.code)
+        val c2 = if (c1 >= 0) (colors as java.lang.String).indexOf(','.code, c1 + 1) else -1
+        val bg = parse(if (c1 >= 0) colors.substring(0, c1) else colors)
+        val bar = if (c1 >= 0) parse(colors.substring(c1 + 1, if (c2 >= 0) c2 else colors.length)) else null
+        val fg = if (c2 >= 0) parse(colors.substring(c2 + 1)) else null
         if (end >= 0) text.delete(end, end + 1) else end = text.length
         text.delete(start, sep + 1)
         val contentEnd = end - (sep + 1 - start)
         if (bg != null && contentEnd > start) {
             text.setSpan(HistoryMark(bg, bar ?: bg), start, contentEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            // Higher priority = applied first, so links, mentions and labels keep their own colors
+            if (fg != null) text.setSpan(HistoryColorSpan(fg), start, contentEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE or (1 shl Spanned.SPAN_PRIORITY_SHIFT))
         }
     }
 }
+
+/** Text color chosen for the edit history (shown as picked, not dimmed) */
+private class HistoryColorSpan(color: Int) : ForegroundColorSpan(color)
 
 /** Applies DividerSpan to the rule character (the character stays; a line is drawn in its place) */
 private fun styleDividers(text: SpannableStringBuilder) {

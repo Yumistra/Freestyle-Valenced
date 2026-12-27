@@ -78,10 +78,14 @@ export interface Settings {
 	seconds: boolean
 	/** 12-hour clock */
 	clock12: boolean
-	/** Deleted message color (#rrggbb, empty = theme red) */
+	/** Deleted message highlight (#rrggbb, empty = theme red) */
 	deletedColor: string
-	/** Edit history color (empty = theme gray) */
+	/** Deleted message text (empty = same as the highlight) */
+	deletedTextColor: string
+	/** Edit history highlight (empty = theme gray) */
 	editedColor: string
+	/** Edit history text (empty = Discord's own colors, dimmed) */
+	editedTextColor: string
 	/** Also color the deleted message author's name */
 	colorDeletedNames: boolean
 	/** Log removed reactions */
@@ -172,7 +176,9 @@ export const DEFAULTS: Settings = {
 	seconds: false,
 	clock12: false,
 	deletedColor: '',
+	deletedTextColor: '',
 	editedColor: '',
+	editedTextColor: '',
 	colorDeletedNames: false,
 	logReactions: true,
 	logChannels: true,
