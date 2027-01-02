@@ -656,13 +656,14 @@ val reactionWordsPlugin = plugin {
                 val m = c.layoutParams as? android.view.ViewGroup.MarginLayoutParams
                 iconW += c.measuredWidth + (m?.leftMargin ?: 0) + (m?.rightMargin ?: 0)
             }
-            if (iconW <= 0 && knownIconW > 0) iconW = knownIconW
+            // Not measured yet, or wider than its own square (a leftover measurement): use the remembered width
+            if ((iconW <= 0 || iconW > size) && knownIconW > 0) iconW = knownIconW
             // Remembered values only come from chat reaction rows (the large values from forum post headers broke the chat button size)
             if (!loose && sib != null && sib.height > 0) {
                 knownSize = size
                 knownGap = gap
             }
-            if (!loose && iconW > 0) knownIconW = iconW
+            if (!loose && iconW in 1..size) knownIconW = iconW
             val padL = ((size - iconW) / 2).coerceAtLeast(0)
             if (v.gravity != (Gravity.START or Gravity.CENTER_VERTICAL)) v.gravity = Gravity.START or Gravity.CENTER_VERTICAL
             if (v.paddingLeft != padL || v.paddingRight != 0 || v.paddingTop != 0 || v.paddingBottom != 0) v.setPadding(padL, 0, 0, 0)
@@ -741,6 +742,48 @@ val reactionWordsPlugin = plugin {
             }
         }
 
+        /**
+         * Puts the icon and Aa where the current padding says.
+         * ensure() also runs at the end of the button's own layout, and Android drops a re-layout requested at that moment.
+         * The padding was then right but the icon and Aa stayed at their old spots (icon cut in half, Aa across both squares).
+         */
+        fun place(v: View) {
+            val aa = wordButtons[v] as? TextView ?: return
+            if (v !is android.widget.LinearLayout || aa.parent !== v) return
+            val (width, size) = targetSize[v] ?: return
+            if (abs(v.width - width) > 1 || abs(v.height - size) > 1) return
+            var moved = false
+            var x = v.paddingLeft
+            for (i in 0 until v.childCount) {
+                val c = v.getChildAt(i)
+                if (c === aa || c.visibility == View.GONE || c.measuredWidth <= 0) continue
+                val m = c.layoutParams as? android.view.ViewGroup.MarginLayoutParams
+                val left = x + (m?.leftMargin ?: 0)
+                if (c.width != c.measuredWidth || c.height != c.measuredHeight) {
+                    val top = (v.height - c.measuredHeight) / 2
+                    c.layout(left, top, left + c.measuredWidth, top + c.measuredHeight)
+                    moved = true
+                } else if (c.left != left) {
+                    c.offsetLeftAndRight(left - c.left)
+                    moved = true
+                }
+                x = left + c.measuredWidth + (m?.rightMargin ?: 0)
+            }
+            val left = width - size
+            if (aa.measuredWidth != size || aa.measuredHeight != size) {
+                val exact = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+                aa.measure(exact, exact)
+            }
+            if (aa.left != left || aa.top != 0 || aa.width != size || aa.height != size) {
+                aa.layout(left, 0, left + size, size)
+                moved = true
+            }
+            if (moved) {
+                trace(v, "place: moved the icon and Aa to pad=${v.paddingLeft} aa=$left")
+                v.invalidate()
+            }
+        }
+
         val tries = WeakHashMap<View, Int>()
         fun schedule(v: View) {
             if (scheduled[v] == true) return
@@ -749,6 +792,7 @@ val reactionWordsPlugin = plugin {
                 scheduled.remove(v)
                 try {
                     ensure(v)
+                    place(v)
                 } catch (e: Throwable) {
                     lastError = "button: $e"
                 }
@@ -1012,6 +1056,7 @@ val reactionWordsPlugin = plugin {
                                 // Fix it right away (calling for a re-measure during layout makes Android measure once more in the same frame)
                                 try {
                                     ensure(v)
+                                    place(v)
                                 } catch (e: Throwable) {
                                     lastError = "layout: $e"
                                 }

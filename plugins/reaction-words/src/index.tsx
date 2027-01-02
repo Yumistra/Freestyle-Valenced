@@ -800,7 +800,7 @@ function patchHandlers(cleanup: (...f: any[]) => void) {
 
 // ── Log ────────────────────────────────────────────────────────
 
-const VERSION = '1.0.5'
+const VERSION = '1.0.6'
 /** Recent events (for copying the log) */
 const jlog: string[] = []
 function note(msg: string) {
